@@ -31,7 +31,6 @@ jobs:
           gradle-version: 8.11.1
 
       - name: Inject Gemini API Key into local.properties (optional)
-        if: ${{ secrets.GEMINI_API_KEY != '' }}
         run: echo "GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}" >> local.properties
 
       - name: Assemble Debug APK
