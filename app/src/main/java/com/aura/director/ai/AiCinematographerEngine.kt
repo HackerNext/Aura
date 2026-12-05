@@ -4,9 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.util.Base64
-import androidx.camera.core.ImageProxy
 import com.aura.director.data.CameraMode
 import com.aura.director.data.DirectorCue
+import com.aura.director.data.LiveExposureTelemetry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -21,7 +21,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class AiCinematographerEngine(private val context: Context) {
 
@@ -35,22 +38,19 @@ class AiCinematographerEngine(private val context: Context) {
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    fun detectEngineLabel(): String {
+    fun detectEngineLabel(modelId: String): String {
         val hasAiCore = runCatching {
             context.packageManager.getPackageInfo("com.google.android.aicore", 0)
             true
         }.getOrDefault(false)
-        return if (hasAiCore) "Gemini Nano Ready • Cloud Vision" else "Gemini 3.5 Flash Lite Vision"
+        val pretty = modelId.replace("-", " ").replaceFirstChar { it.uppercase() }
+        return if (hasAiCore) "$pretty • AI Core Ready" else pretty
     }
 
-    fun imageProxyToJpegBytes(imageProxy: ImageProxy, maxWidth: Int = 768): ByteArray {
-        val rawBitmap = imageProxy.toBitmap()
-        val rotation = imageProxy.imageInfo.rotationDegrees.toFloat()
-
-        val rotated = if (rotation != 0f) {
-            val matrix = Matrix().apply { postRotate(rotation) }
+    fun bitmapToJpegBytes(rawBitmap: Bitmap, rotationDegrees: Int, maxWidth: Int = 720): ByteArray {
+        val rotated = if (rotationDegrees != 0) {
+            val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
             Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
-                .also { rawBitmap.recycle() }
         } else {
             rawBitmap
         }
@@ -58,55 +58,82 @@ class AiCinematographerEngine(private val context: Context) {
         val scaled = if (rotated.width > maxWidth) {
             val ratio = maxWidth.toFloat() / rotated.width
             val targetH = (rotated.height * ratio).toInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(rotated, maxWidth, targetH, true)
-                .also { rotated.recycle() }
+            Bitmap.createScaledBitmap(rotated, maxWidth, targetH, true).also {
+                if (rotated !== rawBitmap) rotated.recycle()
+            }
         } else {
             rotated
         }
 
         val stream = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 76, stream)
-        scaled.recycle()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 74, stream)
+        if (scaled !== rawBitmap) scaled.recycle()
         return stream.toByteArray()
     }
 
     suspend fun analyzeFrame(
         jpegBytes: ByteArray,
         apiKey: String,
+        modelId: String,
         mode: CameraMode,
-        isLandscape: Boolean
+        isLandscape: Boolean,
+        horizonRollDeg: Float,
+        telemetry: LiveExposureTelemetry,
+        targetFps: Int
     ): Result<DirectorCue> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) {
             return@withContext Result.failure(
-                IllegalStateException("Add a Gemini API key in Settings (⚙) to enable live direction.")
+                IllegalStateException("Add your Gemini API key in Settings (⚙) to enable AI Direction.")
             )
         }
 
         val orientationLabel = if (isLandscape) "Landscape" else "Portrait"
-        val videoDirective = if (mode == CameraMode.VIDEO) {
-            "Mode is VIDEO: populate recommended_settings.video_motion with a concrete cinematic camera movement (e.g. 'Slow forward walk along road', '3s static hold then slow pan right', 'Lock AE/AF at 30fps')."
+        val horizonStatus = if (abs(horizonRollDeg) < 2.5f) {
+            "LEVEL (${String.format(Locale.US, "%.1f", horizonRollDeg)}° — DO NOT tell user to fix Dutch angle or rotate orientation unless composition truly demands it)"
         } else {
-            "Mode is PHOTO: leave recommended_settings.video_motion empty."
+            "Tilted ${String.format(Locale.US, "%.1f", horizonRollDeg)}°"
+        }
+
+        val liveShutterDenom = if (telemetry.liveShutterNs > 0L) {
+            (1_000_000_000.0 / telemetry.liveShutterNs).roundToInt().coerceAtLeast(1)
+        } else 60
+
+        val videoDirective = if (mode == CameraMode.VIDEO) {
+            "Mode is VIDEO at ${targetFps}fps. Populate recommended_settings.video_motion with a concrete camera move (e.g. 'Slow push-in toward subject', '3s hold then gentle pan right')."
+        } else {
+            "Mode is PHOTO. Leave recommended_settings.video_motion empty."
         }
 
         val prompt = """
-            You are AURA, an elite real-time cinematographer coaching a smartphone shooter.
-            Current orientation: $orientationLabel. Active mode: ${mode.name}.
+            You are AURA, a real-time professional cinematographer coaching a smartphone shooter.
+            LIVE CAMERA TELEMETRY (TRUST THIS SENSOR DATA):
+            - Active Mode: ${mode.name} (${targetFps}fps)
+            - Chosen Orientation: $orientationLabel (respect vertical framing if Portrait — never tell user it's sideways or Dutch angle when Horizon is LEVEL)
+            - Gyroscope Horizon: $horizonStatus
+            - Current Actual Sensor Exposure: ISO ${telemetry.liveIso}, Shutter 1/${liveShutterDenom}s
             $videoDirective
-            Inspect this live camera frame and return STRICT JSON only with keys:
-            - angle_action: exact physical movement (e.g., "Step 2 paces left • Tilt up 5° • Rotate Landscape"). Max 12 words.
-            - composition_note: why that framing works (leading lines, foreground depth, rule of thirds, headroom). Max 18 words.
-            - lighting_note: lighting diagnosis and exact exposure fix. Max 16 words.
-            - recommended_settings: object with:
-              - iso: numeric string like "100", "200", "400", or "AUTO"
-              - shutter: fraction string like "1/60", "1/250", "1/1000", or "AUTO"
-              - ev: exposure compensation string like "-0.7", "0.0", "+0.3"
-              - wb: one of "AUTO", "DAYLIGHT", "CLOUDY", "SHADE", "TUNGSTEN", "FLUORESCENT"
-              - video_motion: string (empty in PHOTO mode)
+
+            CRITICAL EXPOSURE RULES:
+            - Base your EV recommendation on the image brightness relative to the current exposure (keep EV subtle between "-1.0" and "+1.0", or "0.0" if well exposed).
+            - NEVER suggest ISO 100 indoors when current live ISO is high (e.g. >400) — that causes a black screen! Keep ISO as "AUTO" unless adjusting near the live sensor ISO (${telemetry.liveIso}).
+            - Keep shutter as "AUTO" for PHOTO, or "1/${targetFps * 2}" for 180-degree cinematic VIDEO motion blur.
+
+            Return STRICT JSON only:
+            {
+              "angle_action": "Concise physical camera adjustment (max 12 words)",
+              "composition_note": "Why this framing improves depth/lines/subject (max 18 words)",
+              "lighting_note": "Accurate lighting & exposure adjustment (max 16 words)",
+              "recommended_settings": {
+                "iso": "AUTO or realistic ISO near ${telemetry.liveIso}",
+                "shutter": "AUTO or 1/${targetFps * 2}",
+                "ev": "-1.0 to +1.0 (e.g. -0.3, 0.0, +0.3)",
+                "wb": "AUTO | DAYLIGHT | CLOUDY | SHADE | TUNGSTEN | FLUORESCENT",
+                "video_motion": ""
+              }
+            }
         """.trimIndent()
 
         val base64Image = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
-
         val requestPayload = buildJsonObject {
             put("contents", buildJsonArray {
                 add(buildJsonObject {
@@ -127,7 +154,7 @@ class AiCinematographerEngine(private val context: Context) {
             })
         }
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey"
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey"
         val request = Request.Builder()
             .url(url)
             .post(requestPayload.toString().toRequestBody("application/json".toMediaType()))
@@ -137,7 +164,7 @@ class AiCinematographerEngine(private val context: Context) {
             client.newCall(request).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    error("Gemini API error (${response.code}): ${rawBody.take(140)}")
+                    error("Gemini API (${response.code}): ${rawBody.take(150)}")
                 }
                 val root = json.parseToJsonElement(rawBody).jsonObject
                 val text = root["candidates"]?.jsonArray

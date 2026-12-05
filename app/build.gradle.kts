@@ -23,8 +23,8 @@ android {
         applicationId = "com.aura.director"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "2.0.0"
 
         buildConfigField("String", "GEMINI_API_KEY", "\"$geminiKey\"")
     }
@@ -68,7 +68,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // Jetpack CameraX (Preview + ImageAnalysis + ImageCapture + VideoCapture + Camera2Interop)
+    // Jetpack CameraX 1.4.0
     val cameraxVersion = "1.4.0"
     implementation("androidx.camera:camera-core:$cameraxVersion")
     implementation("androidx.camera:camera-camera2:$cameraxVersion")

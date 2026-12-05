@@ -23,7 +23,7 @@ class VoiceCoach(context: Context) : TextToSpeech.OnInitListener {
         if (!isReady || cueText.isBlank()) return
         val normalized = cueText.replace("•", ",").trim()
         val now = System.currentTimeMillis()
-        if (!force && normalized == lastSpokenText && (now - lastSpokenTimeMs) < 8000L) {
+        if (!force && normalized == lastSpokenText && (now - lastSpokenTimeMs) < 9000L) {
             return
         }
         lastSpokenText = normalized

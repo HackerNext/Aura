@@ -1,5 +1,6 @@
 package com.aura.director.ui.components
 
+import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -10,15 +11,21 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -33,29 +40,118 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aura.director.data.AspectGuide
 import com.aura.director.data.DirectorCue
+import com.aura.director.data.HistogramData
 import com.aura.director.sensor.HorizonState
 import com.aura.director.ui.theme.AuraTokens
 
 @Composable
-fun RuleOfThirdsOverlay(visible: Boolean) {
-    if (!visible) return
+fun AssistPixelOverlay(bitmap: Bitmap?) {
+    if (bitmap == null) return
+    Image(
+        bitmap = bitmap.asImageBitmap(),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize()
+    )
+}
+
+@Composable
+fun AspectRatioFrameGuideOverlay(guide: AspectGuide, opacity: Float) {
+    val targetRatio = guide.ratio ?: return
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val screenRatio = w / h
+        val matte = Color.Black.copy(alpha = opacity.coerceIn(0.15f, 0.95f))
+        val border = Color.White.copy(alpha = 0.55f)
+
+        if (targetRatio > screenRatio) {
+            // Letterbox (top & bottom bars, e.g., 2.39:1 / 16:9 on portrait screen)
+            val boxH = w / targetRatio
+            val barH = ((h - boxH) / 2f).coerceAtLeast(0f)
+            drawRect(matte, Offset.Zero, Size(w, barH))
+            drawRect(matte, Offset(0f, h - barH), Size(w, barH))
+            drawLine(border, Offset(0f, barH), Offset(w, barH), 1.dp.toPx())
+            drawLine(border, Offset(0f, h - barH), Offset(w, h - barH), 1.dp.toPx())
+        } else {
+            // Pillarbox (left & right bars)
+            val boxW = h * targetRatio
+            val barW = ((w - boxW) / 2f).coerceAtLeast(0f)
+            drawRect(matte, Offset.Zero, Size(barW, h))
+            drawRect(matte, Offset(w - barW, 0f), Size(barW, h))
+            drawLine(border, Offset(barW, 0f), Offset(barW, h), 1.dp.toPx())
+            drawLine(border, Offset(w - barW, 0f), Offset(w - barW, h), 1.dp.toPx())
+        }
+    }
+}
+
+@Composable
+fun CinemaScreenGuidesOverlay(
+    showGrid: Boolean,
+    showCrosshair: Boolean,
+    showSafeArea: Boolean
+) {
     Canvas(modifier = Modifier.fillMaxSize()) {
         val stroke = 1.dp.toPx()
-        val color = Color.White.copy(alpha = 0.22f)
-        val thirdW = size.width / 3f
-        val thirdH = size.height / 3f
-        for (i in 1..2) {
-            drawLine(color, Offset(thirdW * i, 0f), Offset(thirdW * i, size.height), stroke)
-            drawLine(color, Offset(0f, thirdH * i), Offset(size.width, thirdH * i), stroke)
+        if (showGrid) {
+            val color = Color.White.copy(alpha = 0.22f)
+            val thirdW = size.width / 3f
+            val thirdH = size.height / 3f
+            for (i in 1..2) {
+                drawLine(color, Offset(thirdW * i, 0f), Offset(thirdW * i, size.height), stroke)
+                drawLine(color, Offset(0f, thirdH * i), Offset(size.width, thirdH * i), stroke)
+            }
         }
+        if (showSafeArea) {
+            val insetX = size.width * 0.05f
+            val insetY = size.height * 0.05f
+            drawRect(
+                color = Color.White.copy(alpha = 0.30f),
+                topLeft = Offset(insetX, insetY),
+                size = Size(size.width - insetX * 2, size.height - insetY * 2),
+                style = Stroke(width = 1.dp.toPx())
+            )
+        }
+        if (showCrosshair) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val arm = 12.dp.toPx()
+            val cColor = Color.White.copy(alpha = 0.65f)
+            drawLine(cColor, Offset(cx - arm, cy), Offset(cx + arm, cy), 1.5.dp.toPx())
+            drawLine(cColor, Offset(cx, cy - arm), Offset(cx, cy + arm), 1.5.dp.toPx())
+        }
+    }
+}
+
+@Composable
+fun TapFocusReticleOverlay(point: Pair<Float, Float>?, isLocked: Boolean) {
+    if (point == null) return
+    val color = if (isLocked) AuraTokens.AmberHighlight else AuraTokens.CyanAccent
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val center = Offset(point.first, point.second)
+        val half = 30.dp.toPx()
+        drawRect(
+            color = color,
+            topLeft = Offset(center.x - half, center.y - half),
+            size = Size(half * 2, half * 2),
+            style = Stroke(width = 2.dp.toPx())
+        )
+        drawCircle(color = color, radius = 3.dp.toPx(), center = center)
     }
 }
 
@@ -65,7 +161,7 @@ fun GyroHorizonOverlay(visible: Boolean, horizon: HorizonState) {
     Canvas(modifier = Modifier.fillMaxSize()) {
         val cx = size.width / 2f
         val cy = size.height / 2f
-        val lineHalf = 54.dp.toPx()
+        val lineHalf = 52.dp.toPx()
         val gap = 14.dp.toPx()
         val color = if (horizon.isLevel) AuraTokens.LevelEmerald else Color.White.copy(alpha = 0.72f)
 
@@ -85,21 +181,154 @@ fun GyroHorizonOverlay(visible: Boolean, horizon: HorizonState) {
         )
 
         rotate(degrees = -horizon.rollDegrees, pivot = Offset(cx, cy)) {
-            drawLine(
-                color = color,
-                start = Offset(cx - lineHalf, cy),
-                end = Offset(cx - gap, cy),
-                strokeWidth = 2.2.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = color,
-                start = Offset(cx + gap, cy),
-                end = Offset(cx + lineHalf, cy),
-                strokeWidth = 2.2.dp.toPx(),
-                cap = StrokeCap.Round
-            )
+            drawLine(color, Offset(cx - lineHalf, cy), Offset(cx - gap, cy), 2.2.dp.toPx(), StrokeCap.Round)
+            drawLine(color, Offset(cx + gap, cy), Offset(cx + lineHalf, cy), 2.2.dp.toPx(), StrokeCap.Round)
         }
+    }
+}
+
+@Composable
+fun LiveHistogramWidget(
+    data: HistogramData,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val width = if (expanded) 180.dp else 94.dp
+    val height = if (expanded) 72.dp else 40.dp
+    Surface(
+        color = AuraTokens.DeepGlass,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(
+            1.dp,
+            if (data.isHighlightClipped) AuraTokens.RecordCrimson else AuraTokens.GlassBorder
+        ),
+        modifier = modifier
+            .size(width, height)
+            .clickable(onClick = onToggleExpand)
+    ) {
+        Box(modifier = Modifier.fillMaxSize().padding(4.dp)) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                fun drawCurve(bins: FloatArray, color: Color) {
+                    if (bins.isEmpty()) return
+                    val stepX = size.width / (bins.size - 1).coerceAtLeast(1)
+                    val path = Path().apply {
+                        moveTo(0f, size.height)
+                        bins.forEachIndexed { idx, v ->
+                            lineTo(idx * stepX, size.height * (1f - v.coerceIn(0f, 1f)))
+                        }
+                        lineTo(size.width, size.height)
+                        close()
+                    }
+                    drawPath(path, color.copy(alpha = 0.28f))
+                    drawPath(path, color.copy(alpha = 0.85f), style = Stroke(width = 1.2.dp.toPx()))
+                }
+                drawCurve(data.red, Color(0xFFFF5A5F))
+                drawCurve(data.green, Color(0xFF4CE08A))
+                drawCurve(data.blue, Color(0xFF4CA8FF))
+            }
+            if (data.isHighlightClipped) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(6.dp)
+                        .background(AuraTokens.RecordCrimson, CircleShape)
+                )
+            }
+            if (expanded) {
+                Text(
+                    text = "RGB HIST",
+                    color = AuraTokens.MutedInk,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.TopStart)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun LiveAudioVuMeter(
+    levelDb: Float,
+    modifier: Modifier = Modifier
+) {
+    val norm = ((levelDb + 48f) / 48f).coerceIn(0f, 1f)
+    Surface(
+        color = AuraTokens.DeepGlass,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, AuraTokens.GlassBorder),
+        modifier = modifier.width(94.dp).height(40.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("AUDIO", color = AuraTokens.MutedInk, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "${levelDb.toInt()} dB",
+                    color = if (levelDb > -6f) AuraTokens.RecordCrimson else AuraTokens.CrispOffWhite,
+                    fontSize = 8.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+            // Stereo-style dual segmented bars
+            repeat(2) {
+                Canvas(modifier = Modifier.fillMaxWidth().height(5.dp)) {
+                    val segs = 14
+                    val gap = 2.dp.toPx()
+                    val segW = (size.width - gap * (segs - 1)) / segs
+                    val activeCount = (norm * segs).toInt()
+                    for (i in 0 until segs) {
+                        val segColor = when {
+                            i >= 12 -> AuraTokens.RecordCrimson
+                            i >= 9 -> AuraTokens.AmberHighlight
+                            else -> AuraTokens.LevelEmerald
+                        }
+                        drawRect(
+                            color = if (i < activeCount) segColor else Color.White.copy(alpha = 0.14f),
+                            topLeft = Offset(i * (segW + gap), 0f),
+                            size = Size(segW, size.height)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FalseColorLegendBar(modifier: Modifier = Modifier) {
+    Surface(
+        color = AuraTokens.DeepGlass,
+        shape = CircleShape,
+        border = BorderStroke(1.dp, AuraTokens.GlassBorder),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            LegendDot(Color(0xFF762ABC), "<8")
+            LegendDot(Color(0xFF2666EB), "SHD")
+            LegendDot(Color(0xFF30D158), "42")
+            LegendDot(Color(0xFFFF84BA), "SKIN")
+            LegendDot(Color(0xFFFFD60A), "HI")
+            LegendDot(Color(0xFFFF2D37), "CLIP")
+        }
+    }
+}
+
+@Composable
+private fun LegendDot(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        Box(modifier = Modifier.size(7.dp).background(color, CircleShape))
+        Text(label, color = AuraTokens.CrispOffWhite, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -119,15 +348,15 @@ fun LiveDirectorHudCard(
     ) {
         Surface(
             color = AuraTokens.GlassSurface,
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(18.dp),
             border = BorderStroke(1.dp, AuraTokens.GlassBorder),
             modifier = Modifier
                 .fillMaxWidth()
                 .animateContentSize(animationSpec = AuraTokens.expressiveSpring())
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -139,29 +368,25 @@ fun LiveDirectorHudCard(
                             imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
                             tint = AuraTokens.CyanAccent,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(14.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(5.dp))
                         Text(
                             text = "AURA DIRECTOR",
                             color = AuraTokens.CyanAccent,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.2.sp
+                            letterSpacing = 1.1.sp
                         )
                     }
                     if (isAnalyzing) {
                         CircularProgressIndicator(
                             strokeWidth = 2.dp,
                             color = AuraTokens.CyanAccent,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(13.dp)
                         )
                     } else {
-                        Text(
-                            text = engineLabel,
-                            color = AuraTokens.MutedInk,
-                            fontSize = 10.sp
-                        )
+                        Text(text = engineLabel, color = AuraTokens.MutedInk, fontSize = 9.5.sp)
                     }
                 }
 
@@ -169,8 +394,8 @@ fun LiveDirectorHudCard(
                     Text(
                         text = errorMessage,
                         color = AuraTokens.AmberHighlight,
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp
                     )
                 }
 
@@ -180,27 +405,15 @@ fun LiveDirectorHudCard(
                     label = "director_cue_transition"
                 ) { activeCue ->
                     if (activeCue != null) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            HudCueRow(
-                                icon = Icons.Rounded.Explore,
-                                tint = AuraTokens.CyanAccent,
-                                text = activeCue.angleAction
-                            )
-                            HudCueRow(
-                                icon = Icons.Rounded.CropFree,
-                                tint = AuraTokens.CrispOffWhite,
-                                text = activeCue.compositionNote
-                            )
-                            HudCueRow(
-                                icon = Icons.Rounded.WbSunny,
-                                tint = AuraTokens.AmberHighlight,
-                                text = activeCue.lightingNote
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            HudCueRow(Icons.Rounded.Explore, AuraTokens.CyanAccent, activeCue.angleAction)
+                            HudCueRow(Icons.Rounded.CropFree, AuraTokens.CrispOffWhite, activeCue.compositionNote)
+                            HudCueRow(Icons.Rounded.WbSunny, AuraTokens.AmberHighlight, activeCue.lightingNote)
                             if (activeCue.recommendedSettings.videoMotion.isNotBlank()) {
                                 Text(
                                     text = "MOTION • ${activeCue.recommendedSettings.videoMotion}",
                                     color = AuraTokens.LevelEmerald,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
@@ -216,20 +429,8 @@ fun LiveDirectorHudCard(
 private fun HudCueRow(icon: ImageVector, tint: Color, text: String) {
     if (text.isBlank()) return
     Row(verticalAlignment = Alignment.Top) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier
-                .padding(top = 2.dp)
-                .size(15.dp)
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = text,
-            color = AuraTokens.CrispOffWhite,
-            fontSize = 12.5.sp,
-            lineHeight = 17.sp
-        )
+        Icon(icon, null, tint = tint, modifier = Modifier.padding(top = 2.dp).size(13.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text, color = AuraTokens.CrispOffWhite, fontSize = 11.5.sp, lineHeight = 15.sp)
     }
 }

@@ -12,13 +12,14 @@ import androidx.compose.ui.unit.dp
 
 object AuraTokens {
     val Obsidian = Color(0xFF090B0E)
-    val GlassSurface = Color(0xBF11151C) // 75% alpha obsidian glass
-    val GlassBorder = Color(0x33E6EEF8)
+    val GlassSurface = Color(0xC411151C)
+    val DeepGlass = Color(0xD90C1016)
+    val GlassBorder = Color(0x36E6EEF8)
     val CrispOffWhite = Color(0xFFF2F5F9)
     val MutedInk = Color(0xFFA7B1C2)
     val CyanAccent = Color(0xFF6EE7F8)
     val AmberHighlight = Color(0xFFFFCA6C)
-    val RecordCrimson = Color(0xFFFF4D5E)
+    val RecordCrimson = Color(0xFFFF3B4E)
     val LevelEmerald = Color(0xFF53E3A6)
 
     fun <T> expressiveSpring() = spring<T>(

@@ -54,7 +54,7 @@ class HorizonSensor(context: Context) : SensorEventListener {
         _state.value = HorizonState(
             rollDegrees = smoothedRoll,
             isLandscape = isLandscape,
-            isLevel = abs(smoothedRoll) < 1.8f
+            isLevel = abs(smoothedRoll) < 2.2f
         )
     }
 

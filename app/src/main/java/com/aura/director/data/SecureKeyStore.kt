@@ -30,7 +30,17 @@ class SecureKeyStore(context: Context) {
         prefs.edit().putString(KEY_GEMINI_API, apiKey.trim()).apply()
     }
 
+    fun getModelId(): String {
+        return prefs.getString(KEY_MODEL_ID, DEFAULT_MODEL)?.trim().orEmpty().ifEmpty { DEFAULT_MODEL }
+    }
+
+    fun saveModelId(modelId: String) {
+        prefs.edit().putString(KEY_MODEL_ID, modelId.trim().ifEmpty { DEFAULT_MODEL }).apply()
+    }
+
     companion object {
         private const val KEY_GEMINI_API = "gemini_api_key"
+        private const val KEY_MODEL_ID = "gemini_model_id"
+        const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
     }
 }

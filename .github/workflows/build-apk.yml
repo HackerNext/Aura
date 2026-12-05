@@ -1,3 +1,4 @@
+name: Build AURA Android APK
 
 on:
   push:
@@ -21,14 +22,18 @@ jobs:
           distribution: temurin
           java-version: 17
 
-
       - name: Set up Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.11.1
 
-      - name: Inject Gemini API Key into local.properties (optional)
-        run: echo "GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}" >> local.properties
+      - name: Inject Gemini API Key into local.properties
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -n "$GEMINI_API_KEY" ]; then
+            echo "GEMINI_API_KEY=$GEMINI_API_KEY" >> local.properties
+          fi
 
       - name: Assemble Debug APK
         run: gradle assembleDebug --stacktrace
@@ -42,6 +47,6 @@ jobs:
       - name: Publish Release APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: aura-build-${{ github.run_number }}
-          name: AURA Director Build #${{ github.run_number }}
+          tag_name: aura-v2-build-${{ github.run_number }}
+          name: AURA Cinema Pro v2 Build #${{ github.run_number }}
           files: app/build/outputs/apk/debug/app-debug.apk
