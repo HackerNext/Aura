@@ -86,7 +86,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     val hrs = totalSec / 3600L
                     val mins = (totalSec % 3600L) / 60L
                     val secs = totalSec % 60L
-                    val frames = ((elapsedMs % 1000L) * fps / 1000L.toInt().coerceIn(0, fps - 1)
+                    val frames = ((elapsedMs % 1000L) * fps / 1000L).toInt().coerceIn(0, fps - 1)
                     String.format(Locale.US, "%02d:%02d:%02d:%02d", hrs, mins, secs, frames)
                 } else {
                     val cal = Calendar.getInstance()
