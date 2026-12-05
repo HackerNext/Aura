@@ -40,7 +40,7 @@ class AiCinematographerEngine(private val context: Context) {
             context.packageManager.getPackageInfo("com.google.android.aicore", 0)
             true
         }.getOrDefault(false)
-        return if (hasAiCore) "Gemini Nano Ready • Cloud Vision" else "Gemini 2.5 Flash Vision"
+        return if (hasAiCore) "Gemini Nano Ready • Cloud Vision" else "Gemini 3.5 Flash Lite Vision"
     }
 
     fun imageProxyToJpegBytes(imageProxy: ImageProxy, maxWidth: Int = 768): ByteArray {
@@ -127,7 +127,7 @@ class AiCinematographerEngine(private val context: Context) {
             })
         }
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey"
         val request = Request.Builder()
             .url(url)
             .post(requestPayload.toString().toRequestBody("application/json".toMediaType()))
