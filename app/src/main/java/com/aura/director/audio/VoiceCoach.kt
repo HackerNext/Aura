@@ -13,7 +13,7 @@ class VoiceCoach(context: Context) : TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             tts?.language = Locale.US
-            tts?.setSpeechRate(1.06f)
+            tts?.setSpeechRate(1.05f)
             tts?.setPitch(1.0f)
             isReady = true
         }
@@ -23,7 +23,7 @@ class VoiceCoach(context: Context) : TextToSpeech.OnInitListener {
         if (!isReady || cueText.isBlank()) return
         val normalized = cueText.replace("•", ",").trim()
         val now = System.currentTimeMillis()
-        if (!force && normalized == lastSpokenText && (now - lastSpokenTimeMs) < 9000L) {
+        if (!force && normalized == lastSpokenText && (now - lastSpokenTimeMs) < 10000L) {
             return
         }
         lastSpokenText = normalized

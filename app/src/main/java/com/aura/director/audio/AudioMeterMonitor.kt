@@ -12,11 +12,6 @@ import kotlinx.coroutines.launch
 import kotlin.math.log10
 import kotlin.math.sqrt
 
-/**
- * Standby VU Meter monitor. Always stopped cleanly BEFORE VideoCapture starts recording
- * so it never conflicts with the hardware microphone during video capture.
- * While recording, CameraX VideoRecordEvent.Status audioStats supplies dB natively.
- */
 class AudioMeterMonitor {
     private var audioRecord: AudioRecord? = null
     private var monitorJob: Job? = null

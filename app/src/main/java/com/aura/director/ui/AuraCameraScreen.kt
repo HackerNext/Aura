@@ -1,15 +1,21 @@
 package com.aura.director.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RenderEffect
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -18,14 +24,13 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -49,28 +54,28 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.aura.director.camera.LutColorEngine
 import com.aura.director.ui.components.AspectRatioFrameGuideOverlay
 import com.aura.director.ui.components.AssistPixelOverlay
 import com.aura.director.ui.components.BottomControlDeck
 import com.aura.director.ui.components.CinemaScreenGuidesOverlay
 import com.aura.director.ui.components.CinemaSettingsSheet
 import com.aura.director.ui.components.CinemaSlateSheet
-import com.aura.director.ui.components.CinemaStatusTopBar
+import com.aura.director.ui.components.CompactTopCinemaStrip
+import com.aura.director.ui.components.ExpandedCinemaDrawer
 import com.aura.director.ui.components.FalseColorLegendBar
 import com.aura.director.ui.components.GyroHorizonOverlay
-import com.aura.director.ui.components.LiveAudioVuMeter
 import com.aura.director.ui.components.LiveDirectorHudCard
-import com.aura.director.ui.components.LiveHistogramWidget
 import com.aura.director.ui.components.MediaClipsSheet
 import com.aura.director.ui.components.MonitoringToolsSheet
 import com.aura.director.ui.components.PermissionsOnboardingCard
-import com.aura.director.ui.components.QuickActionPillBar
 import com.aura.director.ui.components.TapFocusReticleOverlay
 import com.aura.director.ui.theme.AuraTokens
 
 @Composable
 fun AuraCameraScreen(vm: CameraViewModel = viewModel()) {
     val context = LocalContext.current
+    val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by vm.uiState.collectAsStateWithLifecycle()
     val horizonState by vm.horizonSensor.state.collectAsStateWithLifecycle()
@@ -79,6 +84,14 @@ fun AuraCameraScreen(vm: CameraViewModel = viewModel()) {
     var showGuidesSheet by remember { mutableStateOf(false) }
     var showSlateSheet by remember { mutableStateOf(false) }
     var showMediaSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.isLandscapeLocked) {
+        activity?.requestedOrientation = if (uiState.isLandscapeLocked) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
 
     val requiredPermissions = remember {
         buildList {
@@ -140,8 +153,11 @@ fun AuraCameraScreen(vm: CameraViewModel = viewModel()) {
         LaunchedEffect(
             uiState.mode,
             uiState.isFrontCamera,
+            uiState.isLandscapeLocked,
             uiState.resolution,
             uiState.targetFps,
+            uiState.codecProfile,
+            uiState.bitrateOption,
             uiState.stabilization,
             uiState.antibanding
         ) {
@@ -150,9 +166,12 @@ fun AuraCameraScreen(vm: CameraViewModel = viewModel()) {
                 previewView = previewView,
                 mode = uiState.mode,
                 isFrontCamera = uiState.isFrontCamera,
+                isLandscape = uiState.isLandscapeLocked,
                 flashOption = uiState.flashOption,
                 resolution = uiState.resolution,
                 targetFps = uiState.targetFps,
+                codecProfile = uiState.codecProfile,
+                bitrateOption = uiState.bitrateOption,
                 stabilization = uiState.stabilization,
                 antibanding = uiState.antibanding,
                 onZoomRangeReady = vm::onZoomRangeReady,
@@ -162,9 +181,20 @@ fun AuraCameraScreen(vm: CameraViewModel = viewModel()) {
             )
         }
 
-        // Full-bleed CameraX Viewfinder with Pinch-to-Zoom, Tap-to-Focus, Swipe HUD Hide, & Anamorphic De-Squeeze
         AndroidView(
             factory = { previewView },
+            update = { view ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    if (uiState.colorGrade.isActive) {
+                        val cm = LutColorEngine.buildColorMatrix(uiState.colorGrade)
+                        view.setRenderEffect(
+                            RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(cm))
+                        )
+                    } else {
+                        view.setRenderEffect(null)
+                    }
+                }
+            },
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { scaleX = uiState.anamorphicRatio.scaleX }
@@ -173,9 +203,10 @@ fun AuraCameraScreen(vm: CameraViewModel = viewModel()) {
                         if (zoom != 1f) vm.onPinchZoom(zoom)
                     }
                 }
-                .pointerInput(uiState.isAeAfLocked) {
+                .pointerInput(uiState.isAeAfLocked, uiState.isRecording, uiState.isHudHidden, uiState.isTopDrawerExpanded) {
                     detectTapGestures(
                         onTap = { offset ->
+                            if (uiState.isTopDrawerExpanded) vm.toggleTopDrawer()
                             vm.showTapFocusReticle(offset.x, offset.y)
                             vm.cameraController.tapToFocus(previewView, offset.x, offset.y, uiState.isAeAfLocked)
                         },
@@ -187,19 +218,14 @@ fun AuraCameraScreen(vm: CameraViewModel = viewModel()) {
                 }
                 .pointerInput(Unit) {
                     detectVerticalDragGestures { _, dragAmount ->
-                        if (dragAmount > 28f) vm.setHudHidden(true)
-                        else if (dragAmount < -28f) vm.setHudHidden(false)
+                        if (dragAmount > 30f) vm.setHudHidden(true)
+                        else if (dragAmount < -30f) vm.setHudHidden(false)
                     }
                 }
         )
 
-        // Real-time Pixel Assist Overlays (Zebras / Focus Peaking / False Color)
         AssistPixelOverlay(bitmap = uiState.assistOverlayBitmap)
-
-        // Aspect Ratio Frame Guide Matte (2.39:1, 16:9, etc.)
         AspectRatioFrameGuideOverlay(guide = uiState.aspectGuide, opacity = uiState.guideOpacity)
-
-        // Screen Guides + Horizon + Tap Focus Reticle
         CinemaScreenGuidesOverlay(
             showGrid = uiState.showGrid,
             showCrosshair = uiState.showCenterCrosshair,
@@ -208,7 +234,27 @@ fun AuraCameraScreen(vm: CameraViewModel = viewModel()) {
         GyroHorizonOverlay(visible = uiState.showHorizon, horizon = horizonState)
         TapFocusReticleOverlay(point = uiState.tapFocusPoint, isLocked = uiState.isAeAfLocked)
 
-        // Top HUD (Blackmagic Status Strip + Quick Controls + Histogram/VU + AI Director Card)
+        if (uiState.isHudHidden) {
+            Surface(
+                color = AuraTokens.DeepGlass,
+                shape = CircleShape,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 10.dp)
+                    .clickable { vm.setHudHidden(false) }
+            ) {
+                Text(
+                    text = if (uiState.isRecording) "● REC ${uiState.timecodeText} • TAP TO SHOW HUD" else "CLEAN FEED • TAP TO SHOW HUD",
+                    color = if (uiState.isRecording) AuraTokens.RecordCrimson else AuraTokens.CrispOffWhite,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+        }
+
         AnimatedVisibility(
             visible = !uiState.isHudHidden,
             enter = fadeIn(),
@@ -219,50 +265,36 @@ fun AuraCameraScreen(vm: CameraViewModel = viewModel()) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                CinemaStatusTopBar(
+                CompactTopCinemaStrip(
                     state = uiState,
-                    onTapFps = { showSettingsSheet = true },
-                    onTapShutterLock = vm::lockCinema180Shutter,
-                    onTapPro = vm::toggleProTray,
-                    onOpenSlate = { showSlateSheet = true }
-                )
-
-                QuickActionPillBar(
-                    state = uiState,
+                    onToggleDrawer = vm::toggleTopDrawer,
                     onToggleAutoCoach = vm::toggleAutoCoach,
-                    onToggleVoiceCoach = vm::toggleVoiceCoach,
-                    onToggleAeAfLock = vm::toggleAeAfLock,
-                    onOpenGuidesSheet = { showGuidesSheet = true },
-                    onCycleFlash = vm::cycleFlash,
-                    onFlipCamera = vm::toggleCameraFacing,
+                    onToggleRotate = vm::toggleLandscapeLock,
                     onOpenSettings = { showSettingsSheet = true }
                 )
 
-                // Live Histogram + Audio VU Meter side-by-side
-                if (uiState.showHistogram || uiState.showAudioMeter) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        if (uiState.showHistogram) {
-                            LiveHistogramWidget(
-                                data = uiState.histogram,
-                                expanded = uiState.isHistogramExpanded,
-                                onToggleExpand = vm::toggleHistogramExpanded
-                            )
-                        } else {
-                            Spacer(Modifier.height(1.dp))
-                        }
-
-                        if (uiState.showAudioMeter) {
-                            LiveAudioVuMeter(levelDb = uiState.audioLevelDb)
-                        }
-                    }
+                AnimatedVisibility(
+                    visible = uiState.isTopDrawerExpanded,
+                    enter = fadeIn() + expandVertically(AuraTokens.expressiveSpring()),
+                    exit = fadeOut() + shrinkVertically(AuraTokens.expressiveSpring())
+                ) {
+                    ExpandedCinemaDrawer(
+                        state = uiState,
+                        onTapFps = { showSettingsSheet = true },
+                        onTapShutterLock = vm::lockCinema180Shutter,
+                        onTapPro = vm::toggleProTray,
+                        onOpenSlate = { showSlateSheet = true },
+                        onToggleVoiceCoach = vm::toggleVoiceCoach,
+                        onToggleAeAfLock = vm::toggleAeAfLock,
+                        onOpenGuidesSheet = { showGuidesSheet = true },
+                        onCycleFlash = vm::cycleFlash,
+                        onFlipCamera = vm::toggleCameraFacing,
+                        onToggleHistogramExpand = vm::toggleHistogramExpanded
+                    )
                 }
 
                 if (uiState.showFalseColor) {
@@ -271,14 +303,19 @@ fun AuraCameraScreen(vm: CameraViewModel = viewModel()) {
 
                 LiveDirectorHudCard(
                     cue = uiState.directorCue,
+                    coachMode = uiState.coachMode,
+                    isAutoCoach = uiState.isAutoCoachEnabled,
+                    isSceneStableLock = uiState.isSceneStableLock,
                     isAnalyzing = uiState.isAnalyzing,
+                    isCollapsed = uiState.isDirectorCardCollapsed,
                     errorMessage = uiState.errorMessage,
-                    engineLabel = uiState.aiEngineLabel
+                    onSelectCoachMode = vm::setCoachMode,
+                    onToggleCollapse = vm::toggleDirectorCardCollapsed,
+                    onDismiss = vm::dismissDirectorCue
                 )
             }
         }
 
-        // Fixed-Bottom Control Deck (Pinned cleanly — never shifts off-screen!)
         AnimatedVisibility(
             visible = !uiState.isHudHidden,
             enter = fadeIn(),
@@ -286,7 +323,7 @@ fun AuraCameraScreen(vm: CameraViewModel = viewModel()) {
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 14.dp)
+                .padding(bottom = 12.dp)
         ) {
             BottomControlDeck(
                 state = uiState,
@@ -294,6 +331,14 @@ fun AuraCameraScreen(vm: CameraViewModel = viewModel()) {
                 onLock180Shutter = vm::lockCinema180Shutter,
                 onUndoAiSettings = vm::resetManualControls,
                 onToggleProTray = vm::toggleProTray,
+                onToggleColorTray = vm::toggleColorTray,
+                onSelectLut = vm::selectLut,
+                onLutIntensity = vm::setLutIntensity,
+                onColorContrast = vm::setColorContrast,
+                onColorSaturation = vm::setColorSaturation,
+                onColorWarmth = vm::setColorWarmth,
+                onColorFade = vm::setColorFade,
+                onResetColor = vm::resetColorGrade,
                 onManualEvChange = vm::updateManualEv,
                 onManualIsoChange = vm::updateManualIso,
                 onManualShutterChange = vm::updateManualShutter,
@@ -317,7 +362,6 @@ fun AuraCameraScreen(vm: CameraViewModel = viewModel()) {
             )
         }
 
-        // Battery-Saver Dim Overlay while Recording (double-tap while recording to activate)
         if (uiState.isScreenDimmed) {
             Box(
                 modifier = Modifier
@@ -339,7 +383,6 @@ fun AuraCameraScreen(vm: CameraViewModel = viewModel()) {
             }
         }
 
-        // Bottom Sheets
         if (showGuidesSheet) {
             MonitoringToolsSheet(
                 state = uiState,
@@ -368,6 +411,8 @@ fun AuraCameraScreen(vm: CameraViewModel = viewModel()) {
                 initialModel = vm.currentModelId(),
                 onSelectResolution = vm::setResolution,
                 onSelectFps = vm::setTargetFps,
+                onSelectCodec = vm::setCodecProfile,
+                onSelectBitrate = vm::setBitrateOption,
                 onSelectShutterUnit = vm::setShutterUnit,
                 onSelectStabilization = vm::setStabilization,
                 onSelectAntibanding = vm::setAntibanding,

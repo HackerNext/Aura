@@ -57,6 +57,8 @@ import com.aura.director.data.FocusPeakingColor
 import com.aura.director.data.MediaClipItem
 import com.aura.director.data.ShutterUnit
 import com.aura.director.data.StabilizationMode
+import com.aura.director.data.VideoBitrateOption
+import com.aura.director.data.VideoCodecProfile
 import com.aura.director.data.VideoResolution
 import com.aura.director.ui.theme.AuraTokens
 import java.util.Locale
@@ -93,58 +95,33 @@ fun MonitoringToolsSheet(
 
             ToggleRow("Zebra Stripes (${state.zebraThreshold}%)", state.showZebras, onToggleZebras)
             if (state.showZebras) {
-                ChipRow(
-                    options = listOf(75, 85, 90, 95, 100),
-                    selected = state.zebraThreshold,
-                    labelOf = { "$it%" },
-                    onSelect = onZebraThreshold
-                )
+                ChipRow(listOf(75, 85, 90, 95, 100), state.zebraThreshold, { "$it%" }, onZebraThreshold)
             }
 
             ToggleRow("Focus Peaking (Edge Assist)", state.showFocusPeaking, onTogglePeaking)
             if (state.showFocusPeaking) {
-                ChipRow(
-                    options = FocusPeakingColor.entries,
-                    selected = state.focusPeakingColor,
-                    labelOf = { it.label },
-                    onSelect = onPeakingColor
-                )
+                ChipRow(FocusPeakingColor.entries, state.focusPeakingColor, { it.label }, onPeakingColor)
             }
 
             ToggleRow("False Color (IRE Exposure Map)", state.showFalseColor, onToggleFalseColor)
-            ToggleRow("Live RGB Histogram", state.showHistogram, onToggleHistogram)
-            ToggleRow("Live Audio VU Meter", state.showAudioMeter, onToggleAudioMeter)
+            ToggleRow("Live RGB Histogram (in Top Drawer)", state.showHistogram, onToggleHistogram)
+            ToggleRow("Live Audio VU Meter (in Top Drawer)", state.showAudioMeter, onToggleAudioMeter)
             ToggleRow("Rule of Thirds Grid", state.showGrid, onToggleGrid)
             ToggleRow("Center Crosshair", state.showCenterCrosshair, onToggleCrosshair)
             ToggleRow("Safe Area Guide (90%)", state.showSafeArea, onToggleSafeArea)
             ToggleRow("Gyroscope Horizon Level", state.showHorizon, onToggleHorizon)
 
             Text("Frame Guides (Aspect Ratio)", color = AuraTokens.CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            ChipRow(
-                options = AspectGuide.entries,
-                selected = state.aspectGuide,
-                labelOf = { it.label },
-                onSelect = onAspectGuide
-            )
+            ChipRow(AspectGuide.entries, state.aspectGuide, { it.label }, onAspectGuide)
             if (state.aspectGuide != AspectGuide.OFF) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Matte Opacity", color = AuraTokens.MutedInk, fontSize = 12.sp, modifier = Modifier.width(96.dp))
-                    Slider(
-                        value = state.guideOpacity,
-                        onValueChange = onGuideOpacity,
-                        valueRange = 0.25f..0.95f,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Slider(value = state.guideOpacity, onValueChange = onGuideOpacity, valueRange = 0.25f..0.95f, modifier = Modifier.weight(1f))
                 }
             }
 
             Text("Anamorphic De-Squeeze Preview", color = AuraTokens.CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            ChipRow(
-                options = AnamorphicRatio.entries,
-                selected = state.anamorphicRatio,
-                labelOf = { it.label },
-                onSelect = onAnamorphic
-            )
+            ChipRow(AnamorphicRatio.entries, state.anamorphicRatio, { it.label }, onAnamorphic)
 
             Spacer(Modifier.height(22.dp))
         }
@@ -159,6 +136,8 @@ fun CinemaSettingsSheet(
     initialModel: String,
     onSelectResolution: (VideoResolution) -> Unit,
     onSelectFps: (Int) -> Unit,
+    onSelectCodec: (VideoCodecProfile) -> Unit,
+    onSelectBitrate: (VideoBitrateOption) -> Unit,
     onSelectShutterUnit: (ShutterUnit) -> Unit,
     onSelectStabilization: (StabilizationMode) -> Unit,
     onSelectAntibanding: (AntibandingMode) -> Unit,
@@ -180,13 +159,19 @@ fun CinemaSettingsSheet(
                 .padding(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Cinema & AI Settings", color = AuraTokens.CrispOffWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("Cinema, Codec & AI Settings", color = AuraTokens.CrispOffWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
 
             Text("Video Resolution", color = AuraTokens.CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             ChipRow(VideoResolution.entries, state.resolution, { it.label }, onSelectResolution)
 
             Text("Frame Rate (FPS)", color = AuraTokens.CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             ChipRow(listOf(24, 25, 30, 60), state.targetFps, { "$it fps" }, onSelectFps)
+
+            Text("Video Codec / Dynamic Range", color = AuraTokens.CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            ChipRow(VideoCodecProfile.entries, state.codecProfile, { it.label }, onSelectCodec)
+
+            Text("Target Video Bitrate", color = AuraTokens.CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            ChipRow(VideoBitrateOption.entries, state.bitrateOption, { it.label }, onSelectBitrate)
 
             Text("Shutter Measurement", color = AuraTokens.CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             ChipRow(ShutterUnit.entries, state.shutterUnit, { it.label }, onSelectShutterUnit)

@@ -12,14 +12,30 @@ data class FrameAssistResult(
     val overlayBitmap: Bitmap?
 )
 
-/**
- * High-speed on-device pixel analyzer computing Blackmagic-grade visual tools:
- * - 32-bin RGB + Luma Histogram with clipping detection
- * - Live False Color (IRE Exposure Map)
- * - Live Zebra Stripes (75%-100% overexposure warning)
- * - Live Focus Peaking (Sobel edge sharpness detection)
- */
 object FrameAnalyzer {
+
+    fun computeSceneSignature(rawBitmap: Bitmap): IntArray {
+        val tiny = Bitmap.createScaledBitmap(rawBitmap, 16, 16, false)
+        val pixels = IntArray(256)
+        tiny.getPixels(pixels, 0, 16, 0, 0, 16, 16)
+        tiny.recycle()
+        return IntArray(256) { i ->
+            val p = pixels[i]
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            (77 * r + 150 * g + 29 * b) shr 8
+        }
+    }
+
+    fun meanSignatureDelta(a: IntArray?, b: IntArray): Float {
+        if (a == null || a.size != b.size) return 999f
+        var sum = 0
+        for (i in a.indices) {
+            sum += abs(a[i] - b[i])
+        }
+        return sum.toFloat() / a.size
+    }
 
     fun analyze(
         rawBitmap: Bitmap,
@@ -36,7 +52,6 @@ object FrameAnalyzer {
             return FrameAssistResult(HistogramData(), null)
         }
 
-        // Downscale fast to 160px on long side for 10+ FPS real-time pixel analysis without lag
         val targetW = 144
         val aspect = rawBitmap.height.toFloat() / rawBitmap.width.coerceAtLeast(1)
         val targetH = (targetW * aspect).toInt().coerceIn(80, 240)
@@ -119,12 +134,12 @@ object FrameAnalyzer {
                 for (i in lumaMap.indices) {
                     val ire = (lumaMap[i] * 100) / 255
                     outPixels[i] = when {
-                        ire < 8 -> Color.argb(175, 118, 42, 188)   // Crushed Black (Purple)
-                        ire < 22 -> Color.argb(150, 38, 102, 235)  // Deep Shadows (Blue)
-                        ire in 40..48 -> Color.argb(160, 48, 209, 88) // Middle Grey 18% (Green)
-                        ire in 54..66 -> Color.argb(155, 255, 132, 186) // Skin Tones (Pink)
-                        ire in 84..94 -> Color.argb(175, 255, 214, 10) // High Highlights (Yellow)
-                        ire >= 95 -> Color.argb(215, 255, 45, 55)  // Clipped (Red)
+                        ire < 8 -> Color.argb(175, 118, 42, 188)
+                        ire < 22 -> Color.argb(150, 38, 102, 235)
+                        ire in 40..48 -> Color.argb(160, 48, 209, 88)
+                        ire in 54..66 -> Color.argb(155, 255, 132, 186)
+                        ire in 84..94 -> Color.argb(175, 255, 214, 10)
+                        ire >= 95 -> Color.argb(215, 255, 45, 55)
                         else -> Color.argb(70, lumaMap[i], lumaMap[i], lumaMap[i])
                     }
                 }

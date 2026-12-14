@@ -1,6 +1,5 @@
 package com.aura.director.ui.components
 
-import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -29,14 +28,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Cameraswitch
+import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MovieFilter
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewComfy
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
@@ -68,6 +71,7 @@ import coil.compose.AsyncImage
 import com.aura.director.data.CameraMode
 import com.aura.director.data.CameraUiState
 import com.aura.director.data.FlashOption
+import com.aura.director.data.LutProfile
 import com.aura.director.data.RecommendedSettings
 import com.aura.director.data.ShutterUnit
 import com.aura.director.data.WbPreset
@@ -75,18 +79,144 @@ import com.aura.director.ui.theme.AuraTokens
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/**
- * Iconic Blackmagic Cinema-style Status Strip:
- * FPS | SHUTTER (° or 1/s) | ISO (Live) | WB | TIMECODE | BATTERY & STORAGE
- */
 @Composable
-fun CinemaStatusTopBar(
+fun CompactTopCinemaStrip(
+    state: CameraUiState,
+    onToggleDrawer: () -> Unit,
+    onToggleAutoCoach: () -> Unit,
+    onToggleRotate: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = AuraTokens.DeepGlass,
+        shape = CircleShape,
+        border = BorderStroke(1.dp, AuraTokens.GlassBorder),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onToggleDrawer)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .background(
+                            if (state.isRecording) AuraTokens.RecordCrimson else AuraTokens.LevelEmerald,
+                            CircleShape
+                        )
+                )
+                Text(
+                    text = if (state.isRecording) {
+                        state.timecodeText
+                    } else {
+                        "${state.resolution.label} ${state.targetFps}p • ${state.codecProfile.shortLabel}"
+                    },
+                    color = if (state.isRecording) AuraTokens.RecordCrimson else AuraTokens.CrispOffWhite,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+                Icon(
+                    imageVector = if (state.isTopDrawerExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Expand HUD",
+                    tint = AuraTokens.CyanAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                val coachBg by animateColorAsState(
+                    if (state.isAutoCoachEnabled) AuraTokens.CyanAccent else Color.White.copy(alpha = 0.08f),
+                    label = "coach_bg"
+                )
+                Surface(
+                    color = coachBg,
+                    shape = CircleShape,
+                    modifier = Modifier.clip(CircleShape).clickable(onClick = onToggleAutoCoach)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = "AI Coach",
+                            tint = if (state.isAutoCoachEnabled) AuraTokens.Obsidian else AuraTokens.CrispOffWhite,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = if (state.isAutoCoachEnabled) "COACH ON" else "COACH",
+                            color = if (state.isAutoCoachEnabled) AuraTokens.Obsidian else AuraTokens.CrispOffWhite,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Surface(
+                    color = if (state.isLandscapeLocked) AuraTokens.AmberHighlight else Color.White.copy(alpha = 0.08f),
+                    shape = CircleShape,
+                    modifier = Modifier.clip(CircleShape).clickable(onClick = onToggleRotate)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Rounded.ScreenRotation,
+                            contentDescription = "Rotate Portrait / Landscape",
+                            tint = if (state.isLandscapeLocked) AuraTokens.Obsidian else AuraTokens.CrispOffWhite,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = if (state.isLandscapeLocked) "LAND" else "PORT",
+                            color = if (state.isLandscapeLocked) AuraTokens.Obsidian else AuraTokens.CrispOffWhite,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                IconButton(onClick = onOpenSettings, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        Icons.Rounded.Settings,
+                        contentDescription = "Settings",
+                        tint = if (state.hasApiKey) AuraTokens.CrispOffWhite else AuraTokens.AmberHighlight,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ExpandedCinemaDrawer(
     state: CameraUiState,
     onTapFps: () -> Unit,
     onTapShutterLock: () -> Unit,
     onTapPro: () -> Unit,
     onOpenSlate: () -> Unit,
-    modifier: Modifier = Modifier
+    onToggleVoiceCoach: () -> Unit,
+    onToggleAeAfLock: () -> Unit,
+    onOpenGuidesSheet: () -> Unit,
+    onCycleFlash: () -> Unit,
+    onFlipCamera: () -> Unit,
+    onToggleHistogramExpand: () -> Unit
 ) {
     val liveShutterDenom = if (state.telemetry.liveShutterNs > 0L) {
         (1_000_000_000.0 / state.telemetry.liveShutterNs).roundToInt().coerceAtLeast(1)
@@ -97,76 +227,135 @@ fun CinemaStatusTopBar(
     } else {
         "1/${if (state.isManualExposure) state.manualShutterDenom else liveShutterDenom}"
     }
-
     val isoLabel = if (state.isManualExposure) "${state.manualIso}" else "A ${state.telemetry.liveIso}"
     val wbLabel = if (state.wbPreset == WbPreset.CUSTOM) "${state.manualKelvin}K" else state.wbPreset.label
 
-    Surface(
-        color = AuraTokens.DeepGlass,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, AuraTokens.GlassBorder),
-        modifier = modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+        Surface(
+            color = AuraTokens.DeepGlass,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, AuraTokens.GlassBorder),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            // Row 1: Blackmagic numeric cinema metrics
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                CinemaStatCell("RES", state.resolution.label, onTapFps)
-                CinemaStatCell("FPS", "${state.targetFps}", onTapFps)
-                CinemaStatCell(
-                    label = if (state.shutterUnit == ShutterUnit.ANGLE) "SHUTTER" else "SS",
-                    value = shutterLabel,
-                    onClick = onTapShutterLock,
-                    accent = state.isManualExposure
-                )
-                CinemaStatCell("ISO", isoLabel, onTapPro, accent = state.isManualExposure)
-                CinemaStatCell("WB", wbLabel, onTapPro, accent = state.wbPreset != WbPreset.AUTO)
-                CinemaStatCell("SLATE", "S${state.slate.scene} T${state.slate.take}", onOpenSlate)
-            }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CinemaStatCell("RES", state.resolution.label, onTapFps)
+                    CinemaStatCell("FPS", "${state.targetFps}", onTapFps)
+                    CinemaStatCell("SHUTTER", shutterLabel, onTapShutterLock, accent = state.isManualExposure)
+                    CinemaStatCell("ISO", isoLabel, onTapPro, accent = state.isManualExposure)
+                    CinemaStatCell("WB", wbLabel, onTapPro, accent = state.wbPreset != WbPreset.AUTO)
+                    CinemaStatCell("SLATE", "S${state.slate.scene} T${state.slate.take}", onOpenSlate)
+                }
 
-            // Row 2: Live Timecode + Battery + Storage
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .background(
-                                if (state.isRecording) AuraTokens.RecordCrimson else AuraTokens.LevelEmerald,
-                                CircleShape
-                            )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${state.timecodeText} • ${state.bitrateOption.label}",
+                        color = AuraTokens.CrispOffWhite,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace
                     )
                     Text(
-                        text = state.timecodeText,
-                        color = if (state.isRecording) AuraTokens.RecordCrimson else AuraTokens.CrispOffWhite,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
+                        text = String.format(
+                            Locale.US,
+                            "%s • %d%% • %.1fGB",
+                            state.stabilization.label,
+                            state.batteryPercent,
+                            state.freeStorageGb
+                        ),
+                        color = AuraTokens.MutedInk,
+                        fontSize = 9.5.sp,
                         fontFamily = FontFamily.Monospace
                     )
                 }
-                Text(
-                    text = String.format(
-                        Locale.US,
-                        "%s • %d%% • %.1f GB FREE",
-                        state.stabilization.label,
-                        state.batteryPercent,
-                        state.freeStorageGb
-                    ),
-                    color = AuraTokens.MutedInk,
-                    fontSize = 9.5.sp,
-                    fontFamily = FontFamily.Monospace
-                )
+            }
+        }
+
+        Surface(
+            color = AuraTokens.GlassSurface,
+            shape = CircleShape,
+            border = BorderStroke(1.dp, AuraTokens.GlassBorder)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                IconButton(onClick = onToggleVoiceCoach, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        if (state.isVoiceCoachEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                        contentDescription = "Voice Coach",
+                        tint = if (state.isVoiceCoachEnabled) AuraTokens.LevelEmerald else AuraTokens.MutedInk,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                IconButton(onClick = onToggleAeAfLock, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        if (state.isAeAfLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                        contentDescription = "AE/AF Lock",
+                        tint = if (state.isAeAfLocked) AuraTokens.AmberHighlight else AuraTokens.MutedInk,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                IconButton(onClick = onOpenGuidesSheet, modifier = Modifier.size(32.dp)) {
+                    val activeOverlay = state.showZebras || state.showFocusPeaking || state.showFalseColor || state.aspectGuide.ratio != null
+                    Icon(
+                        Icons.Rounded.ViewComfy,
+                        contentDescription = "Monitoring Tools",
+                        tint = if (activeOverlay) AuraTokens.CyanAccent else AuraTokens.CrispOffWhite,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                IconButton(onClick = onCycleFlash, modifier = Modifier.size(32.dp)) {
+                    val icon = when (state.flashOption) {
+                        FlashOption.OFF -> Icons.Rounded.FlashOff
+                        FlashOption.AUTO -> Icons.Rounded.FlashAuto
+                        FlashOption.ON -> Icons.Rounded.FlashOn
+                    }
+                    Icon(
+                        icon,
+                        contentDescription = "Flash",
+                        tint = if (state.flashOption == FlashOption.OFF) AuraTokens.MutedInk else AuraTokens.AmberHighlight,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                IconButton(onClick = onFlipCamera, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Cameraswitch, "Flip Camera", tint = AuraTokens.CrispOffWhite, modifier = Modifier.size(17.dp))
+                }
+            }
+        }
+
+        if (state.showHistogram || state.showAudioMeter) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                if (state.showHistogram) {
+                    LiveHistogramWidget(
+                        data = state.histogram,
+                        expanded = state.isHistogramExpanded,
+                        onToggleExpand = onToggleHistogramExpand
+                    )
+                } else Spacer(Modifier.width(1.dp))
+
+                if (state.showAudioMeter) {
+                    LiveAudioVuMeter(levelDb = state.audioLevelDb)
+                }
             }
         }
     }
@@ -179,139 +368,19 @@ private fun CinemaStatCell(label: String, value: String, onClick: () -> Unit, ac
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .padding(horizontal = 5.dp, vertical = 2.dp)
     ) {
-        Text(text = label, color = AuraTokens.MutedInk, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        Text(text = label, color = AuraTokens.MutedInk, fontSize = 7.5.sp, fontWeight = FontWeight.Bold)
         Text(
             text = value,
             color = if (accent) AuraTokens.CyanAccent else AuraTokens.CrispOffWhite,
-            fontSize = 11.5.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace
         )
     }
 }
 
-@Composable
-fun QuickActionPillBar(
-    state: CameraUiState,
-    onToggleAutoCoach: () -> Unit,
-    onToggleVoiceCoach: () -> Unit,
-    onToggleAeAfLock: () -> Unit,
-    onOpenGuidesSheet: () -> Unit,
-    onCycleFlash: () -> Unit,
-    onFlipCamera: () -> Unit,
-    onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        color = AuraTokens.GlassSurface,
-        shape = CircleShape,
-        border = BorderStroke(1.dp, AuraTokens.GlassBorder),
-        modifier = modifier
-    ) {
-        Row(
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 6.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            val coachBg by animateColorAsState(
-                if (state.isAutoCoachEnabled) AuraTokens.CyanAccent else Color.White.copy(alpha = 0.08f),
-                label = "coach_bg"
-            )
-            Surface(
-                color = coachBg,
-                shape = CircleShape,
-                modifier = Modifier.clip(CircleShape).clickable(onClick = onToggleAutoCoach)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Rounded.AutoAwesome,
-                        contentDescription = "AI Coach",
-                        tint = if (state.isAutoCoachEnabled) AuraTokens.Obsidian else AuraTokens.CrispOffWhite,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = if (state.isAutoCoachEnabled) "COACH ON" else "COACH",
-                        color = if (state.isAutoCoachEnabled) AuraTokens.Obsidian else AuraTokens.CrispOffWhite,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            IconButton(onClick = onToggleVoiceCoach, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    if (state.isVoiceCoachEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
-                    contentDescription = "Voice Coach",
-                    tint = if (state.isVoiceCoachEnabled) AuraTokens.LevelEmerald else AuraTokens.MutedInk,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-
-            IconButton(onClick = onToggleAeAfLock, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    if (state.isAeAfLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                    contentDescription = "AE/AF Lock",
-                    tint = if (state.isAeAfLocked) AuraTokens.AmberHighlight else AuraTokens.MutedInk,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-
-            IconButton(onClick = onOpenGuidesSheet, modifier = Modifier.size(34.dp)) {
-                val activeOverlay = state.showZebras || state.showFocusPeaking || state.showFalseColor || state.aspectGuide.ratio != null
-                Icon(
-                    Icons.Rounded.ViewComfy,
-                    contentDescription = "Cinema Monitoring Tools",
-                    tint = if (activeOverlay) AuraTokens.CyanAccent else AuraTokens.CrispOffWhite,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-
-            IconButton(onClick = onCycleFlash, modifier = Modifier.size(34.dp)) {
-                val icon = when (state.flashOption) {
-                    FlashOption.OFF -> Icons.Rounded.FlashOff
-                    FlashOption.AUTO -> Icons.Rounded.FlashAuto
-                    FlashOption.ON -> Icons.Rounded.FlashOn
-                }
-                Icon(
-                    icon,
-                    contentDescription = "Flash",
-                    tint = if (state.flashOption == FlashOption.OFF) AuraTokens.MutedInk else AuraTokens.AmberHighlight,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-
-            IconButton(onClick = onFlipCamera, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    Icons.Rounded.Cameraswitch,
-                    contentDescription = "Flip Camera",
-                    tint = AuraTokens.CrispOffWhite,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-
-            IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    Icons.Rounded.Settings,
-                    contentDescription = "Settings",
-                    tint = if (state.hasApiKey) AuraTokens.CrispOffWhite else AuraTokens.AmberHighlight,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-        }
-    }
-}
-
-/**
- * Zoom Lens Presets + Interactive Smooth Zoom Slider
- */
 @Composable
 fun ZoomControlStrip(
     zoomRatio: Float,
@@ -331,7 +400,7 @@ fun ZoomControlStrip(
         }
     }
 
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         AnimatedVisibility(visible = showSlider) {
             Surface(
                 color = AuraTokens.DeepGlass,
@@ -346,10 +415,10 @@ fun ZoomControlStrip(
                     Text(
                         text = String.format(Locale.US, "%.1fx", zoomRatio),
                         color = AuraTokens.CyanAccent,
-                        fontSize = 11.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.width(38.dp)
+                        modifier = Modifier.width(36.dp)
                     )
                     Slider(
                         value = zoomRatio.coerceIn(minZoom, maxZoom),
@@ -360,7 +429,7 @@ fun ZoomControlStrip(
                             activeTrackColor = AuraTokens.CyanAccent,
                             inactiveTrackColor = Color.White.copy(alpha = 0.2f)
                         ),
-                        modifier = Modifier.weight(1f).height(28.dp)
+                        modifier = Modifier.weight(1f).height(26.dp)
                     )
                 }
             }
@@ -372,8 +441,8 @@ fun ZoomControlStrip(
             border = BorderStroke(1.dp, AuraTokens.GlassBorder)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 presets.forEach { preset ->
@@ -383,12 +452,12 @@ fun ZoomControlStrip(
                             .clip(CircleShape)
                             .background(if (active) AuraTokens.CyanAccent else Color.Transparent)
                             .clickable { onSelectZoom(preset) }
-                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = if (preset == preset.toInt().toFloat()) "${preset.toInt()}x" else "${preset}x",
                             color = if (active) AuraTokens.Obsidian else AuraTokens.CrispOffWhite,
-                            fontSize = 10.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -398,12 +467,12 @@ fun ZoomControlStrip(
                         .clip(CircleShape)
                         .background(if (showSlider) Color.White.copy(alpha = 0.18f) else Color.Transparent)
                         .clickable(onClick = onToggleSlider)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
                 ) {
                     Text(
                         text = String.format(Locale.US, "%.1fx ▾", zoomRatio),
                         color = AuraTokens.AmberHighlight,
-                        fontSize = 10.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace
                     )
@@ -413,10 +482,6 @@ fun ZoomControlStrip(
     }
 }
 
-/**
- * Fixed-Bottom Control Deck:
- * NO animateContentSize on the outer container so the Shutter/Record button NEVER jumps or clips off-screen!
- */
 @Composable
 fun BottomControlDeck(
     state: CameraUiState,
@@ -424,6 +489,14 @@ fun BottomControlDeck(
     onLock180Shutter: () -> Unit,
     onUndoAiSettings: () -> Unit,
     onToggleProTray: () -> Unit,
+    onToggleColorTray: () -> Unit,
+    onSelectLut: (LutProfile) -> Unit,
+    onLutIntensity: (Float) -> Unit,
+    onColorContrast: (Float) -> Unit,
+    onColorSaturation: (Float) -> Unit,
+    onColorWarmth: (Float) -> Unit,
+    onColorFade: (Float) -> Unit,
+    onResetColor: () -> Unit,
     onManualEvChange: (Float) -> Unit,
     onManualIsoChange: (Int) -> Unit,
     onManualShutterChange: (Int) -> Unit,
@@ -446,9 +519,8 @@ fun BottomControlDeck(
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        // Status banner with quick UNDO
         AnimatedVisibility(visible = state.settingsAppliedBanner != null) {
             Surface(
                 color = AuraTokens.DeepGlass,
@@ -456,21 +528,21 @@ fun BottomControlDeck(
                 border = BorderStroke(1.dp, AuraTokens.LevelEmerald.copy(alpha = 0.7f))
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = state.settingsAppliedBanner.orEmpty(),
                         color = AuraTokens.LevelEmerald,
-                        fontSize = 10.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     if (state.canUndoAiSettings) {
                         Text(
                             text = "UNDO",
                             color = AuraTokens.AmberHighlight,
-                            fontSize = 10.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             modifier = Modifier.clickable(onClick = onUndoAiSettings)
                         )
@@ -479,7 +551,23 @@ fun BottomControlDeck(
             }
         }
 
-        // Collapsible Blackmagic Pro Manual Tray (Exposure | White Balance | Rack Focus tabs)
+        AnimatedVisibility(
+            visible = state.isColorTrayExpanded,
+            enter = fadeIn() + expandVertically(AuraTokens.expressiveSpring()),
+            exit = fadeOut() + shrinkVertically(AuraTokens.expressiveSpring())
+        ) {
+            LutColorStudioTray(
+                state = state,
+                onSelectLut = onSelectLut,
+                onIntensity = onLutIntensity,
+                onContrast = onColorContrast,
+                onSaturation = onColorSaturation,
+                onWarmth = onColorWarmth,
+                onFade = onColorFade,
+                onReset = onResetColor
+            )
+        }
+
         AnimatedVisibility(
             visible = state.isProTrayExpanded,
             enter = fadeIn() + expandVertically(AuraTokens.expressiveSpring()),
@@ -502,12 +590,10 @@ fun BottomControlDeck(
             )
         }
 
-        // AI-Recommended Settings Strip (compact, never clipped)
-        state.directorCue?.recommendedSettings?.let { settings ->
-            AiSettingsPillStrip(settings = settings, onApply = onApplyAiSettings)
+        if (state.directorCue != null && !state.isDirectorCardCollapsed) {
+            AiSettingsPillStrip(settings = state.directorCue.recommendedSettings, onApply = onApplyAiSettings)
         }
 
-        // Zoom Lens Presets + Slider
         ZoomControlStrip(
             zoomRatio = state.zoomRatio,
             minZoom = state.minZoomRatio,
@@ -517,11 +603,37 @@ fun BottomControlDeck(
             onToggleSlider = onToggleZoomSlider
         )
 
-        // Mode Selector + PRO Tray Pill
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val lutActive = state.isColorTrayExpanded || state.colorGrade.isActive
+            Surface(
+                color = if (state.isColorTrayExpanded) AuraTokens.AmberHighlight else AuraTokens.GlassSurface,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, if (lutActive) AuraTokens.AmberHighlight else AuraTokens.GlassBorder),
+                modifier = Modifier.clip(CircleShape).clickable(onClick = onToggleColorTray)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.ColorLens,
+                        contentDescription = "LUT & Color",
+                        tint = if (state.isColorTrayExpanded) AuraTokens.Obsidian else AuraTokens.AmberHighlight,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (state.colorGrade.lut != LutProfile.NONE) state.colorGrade.lut.brandTag else "LUT",
+                        color = if (state.isColorTrayExpanded) AuraTokens.Obsidian else AuraTokens.CrispOffWhite,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
             ModeSegmentedPill(selected = state.mode, onSelect = onSelectMode)
 
             val proBg by animateColorAsState(
@@ -535,7 +647,7 @@ fun BottomControlDeck(
                 modifier = Modifier.clip(CircleShape).clickable(onClick = onToggleProTray)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -548,14 +660,13 @@ fun BottomControlDeck(
                     Text(
                         text = "PRO",
                         color = if (state.isProTrayExpanded) AuraTokens.Obsidian else AuraTokens.CrispOffWhite,
-                        fontSize = 11.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
             }
         }
 
-        // Pinned Action Row: Gallery | Tactile Morphing Shutter / Record | SCAN SCENE
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -565,7 +676,7 @@ fun BottomControlDeck(
         ) {
             Box(
                 modifier = Modifier
-                    .size(50.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(AuraTokens.GlassSurface)
                     .border(1.5.dp, AuraTokens.GlassBorder, CircleShape)
@@ -577,20 +688,20 @@ fun BottomControlDeck(
                         model = state.latestMediaUri,
                         contentDescription = "Media Clips",
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(50.dp)
+                        modifier = Modifier.size(48.dp)
                     )
                 } else {
-                    Icon(Icons.Rounded.PhotoLibrary, "Gallery", tint = AuraTokens.MutedInk, modifier = Modifier.size(21.dp))
+                    Icon(Icons.Rounded.PhotoLibrary, "Gallery", tint = AuraTokens.MutedInk, modifier = Modifier.size(20.dp))
                 }
             }
 
             val innerSize by animateDpAsState(
-                targetValue = if (state.isRecording) 28.dp else 60.dp,
+                targetValue = if (state.isRecording) 26.dp else 56.dp,
                 animationSpec = AuraTokens.expressiveSpring(),
                 label = "shutter_size"
             )
             val innerCorner by animateDpAsState(
-                targetValue = if (state.isRecording) 8.dp else 30.dp,
+                targetValue = if (state.isRecording) 8.dp else 28.dp,
                 animationSpec = AuraTokens.expressiveSpring(),
                 label = "shutter_corner"
             )
@@ -601,7 +712,7 @@ fun BottomControlDeck(
 
             Box(
                 modifier = Modifier
-                    .size(76.dp)
+                    .size(72.dp)
                     .clip(CircleShape)
                     .border(3.dp, Color.White.copy(alpha = 0.92f), CircleShape)
                     .clickable(onClick = onShutter),
@@ -616,14 +727,148 @@ fun BottomControlDeck(
             }
 
             Surface(
-                color = AuraTokens.GlassSurface,
+                color = if (state.isAnalyzing) AuraTokens.CyanAccent else AuraTokens.DeepGlass,
                 shape = CircleShape,
-                border = BorderStroke(1.dp, AuraTokens.CyanAccent.copy(alpha = 0.65f)),
-                modifier = Modifier.size(50.dp).clip(CircleShape).clickable(onClick = onScanScene)
+                border = BorderStroke(1.5.dp, AuraTokens.CyanAccent),
+                modifier = Modifier
+                    .height(48.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onScanScene)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Radar, "Scan Scene", tint = AuraTokens.CyanAccent, modifier = Modifier.size(23.dp))
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (state.isAnalyzing) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = AuraTokens.Obsidian,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    } else {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = "Scan Scene Now",
+                            tint = AuraTokens.CyanAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = if (state.isAnalyzing) "..." else "SCAN",
+                        color = if (state.isAnalyzing) AuraTokens.Obsidian else AuraTokens.CyanAccent,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LutColorStudioTray(
+    state: CameraUiState,
+    onSelectLut: (LutProfile) -> Unit,
+    onIntensity: (Float) -> Unit,
+    onContrast: (Float) -> Unit,
+    onSaturation: (Float) -> Unit,
+    onWarmth: (Float) -> Unit,
+    onFade: (Float) -> Unit,
+    onReset: () -> Unit
+) {
+    var tab by remember { mutableIntStateOf(0) }
+    val g = state.colorGrade
+
+    Surface(
+        color = AuraTokens.DeepGlass,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, AuraTokens.AmberHighlight.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("FLAGSHIP LUTS", "COLOR GRADE").forEachIndexed { idx, title ->
+                        val active = tab == idx
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (active) AuraTokens.AmberHighlight else Color.White.copy(alpha = 0.08f))
+                                .clickable { tab = idx }
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = title,
+                                color = if (active) AuraTokens.Obsidian else AuraTokens.CrispOffWhite,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "RESET",
+                    color = AuraTokens.CyanAccent,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.clip(CircleShape).clickable(onClick = onReset).padding(horizontal = 6.dp, vertical = 3.dp)
+                )
+            }
+
+            if (tab == 0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    LutProfile.entries.forEach { lut ->
+                        val active = g.lut == lut
+                        Surface(
+                            color = if (active) AuraTokens.AmberHighlight else Color.White.copy(alpha = 0.08f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { onSelectLut(lut) }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = lut.brandTag,
+                                    color = if (active) AuraTokens.Obsidian else AuraTokens.AmberHighlight,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = lut.label,
+                                    color = if (active) AuraTokens.Obsidian else AuraTokens.CrispOffWhite,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+                if (g.lut != LutProfile.NONE) {
+                    ProSliderRow(
+                        label = "MIX",
+                        valueText = "${(g.intensity * 100).roundToInt()}%",
+                        value = g.intensity,
+                        range = 0f..1f,
+                        onValueChange = onIntensity
+                    )
+                }
+            } else {
+                ProSliderRow("CON", String.format(Locale.US, "%+.0f", g.contrast * 100), g.contrast, -0.4f..0.4f, onContrast)
+                ProSliderRow("SAT", String.format(Locale.US, "%+.0f", g.saturation * 100), g.saturation, -0.6f..0.6f, onSaturation)
+                ProSliderRow("WRM", String.format(Locale.US, "%+.0f", g.warmth * 100), g.warmth, -0.4f..0.4f, onWarmth)
+                ProSliderRow("FADE", String.format(Locale.US, "%.0f", g.fade * 100), g.fade, 0f..0.25f, onFade)
             }
         }
     }
@@ -645,7 +890,7 @@ private fun ProManualTray(
     onPullRackPreset: (Int) -> Unit,
     onResetAuto: () -> Unit
 ) {
-    var activeTab by remember { mutableIntStateOf(0) } // 0=EXP, 1=WB, 2=FOCUS
+    var activeTab by remember { mutableIntStateOf(0) }
 
     Surface(
         color = AuraTokens.DeepGlass,
@@ -654,8 +899,8 @@ private fun ProManualTray(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -692,13 +937,7 @@ private fun ProManualTray(
 
             when (activeTab) {
                 0 -> {
-                    ProSliderRow(
-                        label = "EV",
-                        valueText = String.format(Locale.US, "%+.1f", state.manualEv),
-                        value = state.manualEv,
-                        range = -2f..2f,
-                        onValueChange = onEvChange
-                    )
+                    ProSliderRow("EV", String.format(Locale.US, "%+.1f", state.manualEv), state.manualEv, -2f..2f, onEvChange)
                     ProSliderRow(
                         label = "ISO",
                         valueText = "${state.manualIso}",
@@ -710,48 +949,29 @@ private fun ProManualTray(
                         onValueChange = { onIsoChange((it / 25f).roundToInt() * 25) }
                     )
                     if (state.shutterUnit == ShutterUnit.ANGLE) {
-                        ProSliderRow(
-                            label = "ANG",
-                            valueText = "${state.shutterAngleDeg.roundToInt()}°",
-                            value = state.shutterAngleDeg,
-                            range = 15f..360f,
-                            onValueChange = onShutterAngleChange
-                        )
+                        ProSliderRow("ANG", "${state.shutterAngleDeg.roundToInt()}°", state.shutterAngleDeg, 15f..360f, onShutterAngleChange)
                     } else {
-                        ProSliderRow(
-                            label = "SS",
-                            valueText = "1/${state.manualShutterDenom}s",
-                            value = state.manualShutterDenom.toFloat().coerceIn(24f, 2000f),
-                            range = 24f..2000f,
-                            onValueChange = { onShutterChange(it.roundToInt()) }
-                        )
+                        ProSliderRow("SS", "1/${state.manualShutterDenom}s", state.manualShutterDenom.toFloat().coerceIn(24f, 2000f), 24f..2000f) {
+                            onShutterChange(it.roundToInt())
+                        }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Surface(
                             color = AuraTokens.CyanAccent.copy(alpha = 0.16f),
                             shape = CircleShape,
                             border = BorderStroke(1.dp, AuraTokens.CyanAccent.copy(alpha = 0.5f)),
                             modifier = Modifier.clip(CircleShape).clickable(onClick = onLock180)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.MovieFilter, null, tint = AuraTokens.CyanAccent, modifier = Modifier.size(13.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("LOCK 180° MATCHED EXPOSURE", color = AuraTokens.CyanAccent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                                Text("LOCK 180° MATCHED", color = AuraTokens.CyanAccent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
                 1 -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         WbPreset.entries.forEach { preset ->
                             val active = state.wbPreset == preset
                             Box(
@@ -761,29 +981,12 @@ private fun ProManualTray(
                                     .clickable { onWbPresetSelect(preset) }
                                     .padding(horizontal = 9.dp, vertical = 4.dp)
                             ) {
-                                Text(
-                                    text = preset.label,
-                                    color = if (active) AuraTokens.Obsidian else AuraTokens.CrispOffWhite,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Text(preset.label, color = if (active) AuraTokens.Obsidian else AuraTokens.CrispOffWhite, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
-                    ProSliderRow(
-                        label = "TEMP",
-                        valueText = "${state.manualKelvin}K",
-                        value = state.manualKelvin.toFloat(),
-                        range = 2500f..10000f,
-                        onValueChange = { onKelvinChange((it / 100f).roundToInt() * 100) }
-                    )
-                    ProSliderRow(
-                        label = "TINT",
-                        valueText = String.format(Locale.US, "%+d", state.manualTint),
-                        value = state.manualTint.toFloat(),
-                        range = -50f..50f,
-                        onValueChange = { onTintChange(it.roundToInt()) }
-                    )
+                    ProSliderRow("TEMP", "${state.manualKelvin}K", state.manualKelvin.toFloat(), 2500f..10000f) { onKelvinChange((it / 100f).roundToInt() * 100) }
+                    ProSliderRow("TINT", String.format(Locale.US, "%+d", state.manualTint), state.manualTint.toFloat(), -50f..50f) { onTintChange(it.roundToInt()) }
                 }
                 else -> {
                     ProSliderRow(
@@ -793,11 +996,7 @@ private fun ProManualTray(
                         range = 0f..1f,
                         onValueChange = onFocusChange
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("RACK PRESETS", color = AuraTokens.MutedInk, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(
@@ -805,17 +1004,12 @@ private fun ProManualTray(
                                 Triple(2, "F2", state.rackFocusB),
                                 Triple(3, "F3", state.rackFocusC)
                             ).forEach { (slot, label, savedVal) ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Box(
                                         modifier = Modifier
                                             .clip(CircleShape)
                                             .background(if (savedVal != null) AuraTokens.CyanAccent else Color.White.copy(alpha = 0.08f))
-                                            .clickable {
-                                                if (savedVal != null) onPullRackPreset(slot) else onSaveRackPreset(slot)
-                                            }
+                                            .clickable { if (savedVal != null) onPullRackPreset(slot) else onSaveRackPreset(slot) }
                                             .padding(horizontal = 9.dp, vertical = 4.dp)
                                     ) {
                                         Text(
@@ -826,12 +1020,7 @@ private fun ProManualTray(
                                         )
                                     }
                                     if (savedVal != null) {
-                                        Text(
-                                            text = "↻",
-                                            color = AuraTokens.MutedInk,
-                                            fontSize = 12.sp,
-                                            modifier = Modifier.clickable { onSaveRackPreset(slot) }.padding(horizontal = 2.dp)
-                                        )
+                                        Text("↻", color = AuraTokens.MutedInk, fontSize = 12.sp, modifier = Modifier.clickable { onSaveRackPreset(slot) }.padding(horizontal = 2.dp))
                                     }
                                 }
                             }
@@ -852,7 +1041,7 @@ private fun ProSliderRow(
     onValueChange: (Float) -> Unit
 ) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = AuraTokens.MutedInk, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(36.dp))
+        Text(label, color = AuraTokens.MutedInk, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(36.dp))
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onValueChange,
@@ -862,15 +1051,15 @@ private fun ProSliderRow(
                 activeTrackColor = AuraTokens.CyanAccent,
                 inactiveTrackColor = Color.White.copy(alpha = 0.16f)
             ),
-            modifier = Modifier.weight(1f).height(26.dp)
+            modifier = Modifier.weight(1f).height(24.dp)
         )
         Text(
             text = valueText,
             color = AuraTokens.CrispOffWhite,
-            fontSize = 10.5.sp,
+            fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
             fontFamily = FontFamily.Monospace,
-            modifier = Modifier.width(52.dp).padding(start = 6.dp)
+            modifier = Modifier.width(48.dp).padding(start = 6.dp)
         )
     }
 }
@@ -886,25 +1075,24 @@ private fun AiSettingsPillStrip(settings: RecommendedSettings, onApply: () -> Un
         Row(
             modifier = Modifier
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 5.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             MetricTag("EV", settings.ev)
             MetricTag("WB", settings.wb)
-            MetricTag("ISO", settings.iso)
+            if (settings.recommendedLut.isNotBlank()) {
+                MetricTag("LUT", settings.recommendedLut)
+            }
             Surface(
                 color = AuraTokens.CyanAccent,
                 shape = CircleShape,
                 modifier = Modifier.clip(CircleShape).clickable(onClick = onApply)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Tune, null, tint = AuraTokens.Obsidian, modifier = Modifier.size(12.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("APPLY SAFE AI", color = AuraTokens.Obsidian, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("APPLY SAFE AI", color = AuraTokens.Obsidian, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold)
                 }
             }
         }
@@ -914,8 +1102,8 @@ private fun AiSettingsPillStrip(settings: RecommendedSettings, onApply: () -> Un
 @Composable
 private fun MetricTag(label: String, value: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("$label ", color = AuraTokens.MutedInk, fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
-        Text(value, color = AuraTokens.CrispOffWhite, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+        Text("$label ", color = AuraTokens.MutedInk, fontSize = 9.sp, fontWeight = FontWeight.Medium)
+        Text(value, color = AuraTokens.CrispOffWhite, fontSize = 10.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -938,14 +1126,14 @@ private fun ModeSegmentedPill(selected: CameraMode, onSelect: (CameraMode) -> Un
                         .clip(CircleShape)
                         .background(bg)
                         .clickable { onSelect(mode) }
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .padding(horizontal = 14.dp, vertical = 5.dp)
                 ) {
                     Text(
                         text = mode.name,
                         color = if (isSelected) AuraTokens.CrispOffWhite else AuraTokens.MutedInk,
-                        fontSize = 11.5.sp,
+                        fontSize = 11.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        letterSpacing = 1.sp
+                        letterSpacing = 0.8.sp
                     )
                 }
             }
@@ -962,9 +1150,9 @@ fun PermissionsOnboardingCard(onGrantPermissions: () -> Unit) {
             border = BorderStroke(1.dp, AuraTokens.GlassBorder)
         ) {
             Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("AURA Cinema Director", color = AuraTokens.CrispOffWhite, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text("AURA v3 Cinema Director", color = AuraTokens.CrispOffWhite, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "Grant Camera, Microphone, and Media access to unlock the Blackmagic-grade cinema viewfinder, live histogram, VU meter, focus peaking, zebras, and AI Director.",
+                    "Grant Camera, Microphone, and Media access for live LUTs, Landscape cinema recording, multi-mode AI Coaching, and Blackmagic monitoring tools.",
                     color = AuraTokens.MutedInk,
                     fontSize = 14.sp,
                     lineHeight = 20.sp

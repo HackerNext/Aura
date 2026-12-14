@@ -1,7 +1,6 @@
 package com.aura.director.ui
 
 import android.app.Application
-import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Environment
@@ -20,12 +19,17 @@ import com.aura.director.data.AspectGuide
 import com.aura.director.data.CameraMode
 import com.aura.director.data.CameraUiState
 import com.aura.director.data.CinemaSlate
+import com.aura.director.data.CoachFocusMode
+import com.aura.director.data.ColorGradeState
 import com.aura.director.data.FlashOption
 import com.aura.director.data.FocusPeakingColor
 import com.aura.director.data.LiveExposureTelemetry
+import com.aura.director.data.LutProfile
 import com.aura.director.data.SecureKeyStore
 import com.aura.director.data.ShutterUnit
 import com.aura.director.data.StabilizationMode
+import com.aura.director.data.VideoBitrateOption
+import com.aura.director.data.VideoCodecProfile
 import com.aura.director.data.VideoResolution
 import com.aura.director.data.WbPreset
 import com.aura.director.sensor.HorizonSensor
@@ -40,6 +44,7 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class CameraViewModel(application: Application) : AndroidViewModel(application) {
@@ -62,6 +67,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val lastAssistFrameMs = AtomicLong(0L)
     private val manualScanRequested = AtomicBoolean(false)
     private val aiInFlight = AtomicBoolean(false)
+
+    @Volatile private var lastAnalyzedSignature: IntArray? = null
+    @Volatile private var lastAnalyzedRollDeg: Float = 0f
+    @Volatile private var lastAnalyzedCoachMode: CoachFocusMode = CoachFocusMode.FULL
+
+    private var activeAiJob: Job? = null
     private var recordTimerJob: Job? = null
     private var rackFocusJob: Job? = null
     private var telemetryLoopJob: Job? = null
@@ -157,8 +168,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onPinchZoom(zoomFactor: Float) {
-        val next = _uiState.value.zoomRatio * zoomFactor
-        setZoom(next)
+        setZoom(_uiState.value.zoomRatio * zoomFactor)
     }
 
     fun toggleZoomSlider() = _uiState.update { it.copy(showZoomSlider = !it.showZoomSlider) }
@@ -176,24 +186,19 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val now = System.currentTimeMillis()
         val s = _uiState.value
 
-        val needAssist = (s.showHistogram || s.showZebras || s.showFocusPeaking || s.showFalseColor) &&
-            (now - lastAssistFrameMs.get() >= 140L)
+        val needAssist = ((s.showHistogram && s.isTopDrawerExpanded) || s.showZebras || s.showFocusPeaking || s.showFalseColor) &&
+            (now - lastAssistFrameMs.get() >= 150L)
 
         val isManualAi = manualScanRequested.compareAndSet(true, false)
-        val isAutoAiDue = s.isAutoCoachEnabled && !s.isRecording && (now - lastAiAnalysisMs.get() >= 2500L)
-        val shouldRunAi = (isManualAi || isAutoAiDue) && aiInFlight.compareAndSet(false, true)
+        val isAutoCheckDue = s.isAutoCoachEnabled && !s.isRecording && (now - lastAiAnalysisMs.get() >= 3500L)
 
-        if (!needAssist && !shouldRunAi) {
+        if (!needAssist && !isManualAi && !isAutoCheckDue) {
             imageProxy.close()
             return
         }
 
         val rotation = imageProxy.imageInfo.rotationDegrees
-        val bitmap = runCatching { imageProxy.toBitmap() }.also { imageProxy.close() }.getOrNull()
-        if (bitmap == null) {
-            if (shouldRunAi) aiInFlight.set(false)
-            return
-        }
+        val bitmap = runCatching { imageProxy.toBitmap() }.also { imageProxy.close() }.getOrNull() ?: return
 
         if (needAssist) {
             lastAssistFrameMs.set(now)
@@ -201,7 +206,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 FrameAnalyzer.analyze(
                     rawBitmap = bitmap,
                     rotationDegrees = rotation,
-                    computeHistogram = s.showHistogram,
+                    computeHistogram = s.showHistogram && s.isTopDrawerExpanded,
                     showFalseColor = s.showFalseColor,
                     showZebras = s.showZebras,
                     zebraThresholdPercent = s.zebraThreshold,
@@ -220,68 +225,161 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        if (shouldRunAi) {
-            lastAiAnalysisMs.set(now)
-            val jpegBytes = runCatching { aiEngine.bitmapToJpegBytes(bitmap, rotation, 720) }.getOrNull()
-            bitmap.recycle()
-            if (jpegBytes == null) {
-                aiInFlight.set(false)
+        if (isManualAi || isAutoCheckDue) {
+            val signature = FrameAnalyzer.computeSceneSignature(bitmap)
+            val rollDeg = horizonSensor.state.value.rollDegrees
+            val pixelDelta = FrameAnalyzer.meanSignatureDelta(lastAnalyzedSignature, signature)
+            val rollDelta = abs(rollDeg - lastAnalyzedRollDeg)
+            val modeChanged = s.coachMode != lastAnalyzedCoachMode
+
+            if (!isManualAi && !modeChanged && s.directorCue != null && pixelDelta < 11.5f && rollDelta < 5.0f) {
+                lastAiAnalysisMs.set(now)
+                if (!s.isSceneStableLock) {
+                    _uiState.update { it.copy(isSceneStableLock = true) }
+                }
+                bitmap.recycle()
                 return
             }
 
-            val currentMode = s.mode
-            val horizon = horizonSensor.state.value
-            val liveTelemetry = cameraController.latestTelemetry
-
-            viewModelScope.launch {
-                _uiState.update { it.copy(isAnalyzing = true, errorMessage = null) }
-                val result = aiEngine.analyzeFrame(
-                    jpegBytes = jpegBytes,
-                    apiKey = keyStore.getApiKey(),
-                    modelId = keyStore.getModelId(),
-                    mode = currentMode,
-                    isLandscape = horizon.isLandscape,
-                    horizonRollDeg = horizon.rollDegrees,
-                    telemetry = liveTelemetry,
-                    targetFps = s.targetFps
-                )
-                result.onSuccess { cue ->
-                    _uiState.update {
-                        it.copy(directorCue = cue, isAnalyzing = false, errorMessage = null)
-                    }
-                    if (_uiState.value.isVoiceCoachEnabled && !_uiState.value.isRecording) {
-                        val spoken = buildString {
-                            append(cue.angleAction)
-                            if (currentMode == CameraMode.VIDEO && cue.recommendedSettings.videoMotion.isNotBlank()) {
-                                append(". ")
-                                append(cue.recommendedSettings.videoMotion)
-                            }
-                        }
-                        voiceCoach.speakCue(spoken, force = isManualAi)
-                    }
-                }.onFailure { err ->
-                    _uiState.update {
-                        it.copy(isAnalyzing = false, errorMessage = err.message ?: "AI analysis failed")
-                    }
-                }
+            if (isManualAi && aiInFlight.get()) {
+                activeAiJob?.cancel()
                 aiInFlight.set(false)
             }
-        } else {
-            bitmap.recycle()
+
+            if (aiInFlight.compareAndSet(false, true)) {
+                lastAiAnalysisMs.set(now)
+                lastAnalyzedSignature = signature
+                lastAnalyzedRollDeg = rollDeg
+                lastAnalyzedCoachMode = s.coachMode
+
+                val jpegBytes = runCatching { aiEngine.bitmapToJpegBytes(bitmap, rotation, 720) }.getOrNull()
+                bitmap.recycle()
+                if (jpegBytes == null) {
+                    aiInFlight.set(false)
+                    return
+                }
+
+                val currentMode = s.mode
+                val currentCoachMode = s.coachMode
+                val isLand = s.isLandscapeLocked || horizonSensor.state.value.isLandscape
+                val liveTelemetry = cameraController.latestTelemetry
+                val prevCue = if (modeChanged) null else s.directorCue
+
+                activeAiJob = viewModelScope.launch {
+                    _uiState.update {
+                        it.copy(
+                            isAnalyzing = true,
+                            isSceneStableLock = false,
+                            isDirectorCardCollapsed = false,
+                            errorMessage = null
+                        )
+                    }
+                    val result = aiEngine.analyzeFrame(
+                        jpegBytes = jpegBytes,
+                        apiKey = keyStore.getApiKey(),
+                        modelId = keyStore.getModelId(),
+                        mode = currentMode,
+                        coachMode = currentCoachMode,
+                        isLandscape = isLand,
+                        horizonRollDeg = rollDeg,
+                        telemetry = liveTelemetry,
+                        targetFps = s.targetFps,
+                        previousCue = prevCue
+                    )
+                    result.onSuccess { cue ->
+                        _uiState.update {
+                            it.copy(
+                                directorCue = cue,
+                                isAnalyzing = false,
+                                isSceneStableLock = false,
+                                errorMessage = null
+                            )
+                        }
+                        if (_uiState.value.isVoiceCoachEnabled && !_uiState.value.isRecording) {
+                            val spoken = buildString {
+                                append(cue.angleAction)
+                                if (currentMode == CameraMode.VIDEO && cue.recommendedSettings.videoMotion.isNotBlank()) {
+                                    append(". ")
+                                    append(cue.recommendedSettings.videoMotion)
+                                }
+                            }
+                            voiceCoach.speakCue(spoken, force = isManualAi)
+                        }
+                    }.onFailure { err ->
+                        _uiState.update {
+                            it.copy(isAnalyzing = false, errorMessage = err.message ?: "AI analysis failed")
+                        }
+                    }
+                    aiInFlight.set(false)
+                }
+                return
+            }
         }
+        bitmap.recycle()
     }
 
     fun requestManualScan() {
+        _uiState.update {
+            it.copy(
+                isAnalyzing = true,
+                isDirectorCardCollapsed = false,
+                isSceneStableLock = false,
+                errorMessage = null
+            )
+        }
         manualScanRequested.set(true)
     }
+
+    fun setCoachMode(mode: CoachFocusMode) {
+        _uiState.update { it.copy(coachMode = mode, isSceneStableLock = false) }
+        if (_uiState.value.isAutoCoachEnabled || _uiState.value.directorCue != null) {
+            requestManualScan()
+        }
+    }
+
+    fun toggleLandscapeLock() {
+        if (_uiState.value.isRecording) return
+        _uiState.update { it.copy(isLandscapeLocked = !it.isLandscapeLocked) }
+    }
+
+    fun toggleTopDrawer() = _uiState.update { it.copy(isTopDrawerExpanded = !it.isTopDrawerExpanded) }
+    fun toggleDirectorCardCollapsed() = _uiState.update { it.copy(isDirectorCardCollapsed = !it.isDirectorCardCollapsed) }
+    fun dismissDirectorCue() = _uiState.update { it.copy(directorCue = null, errorMessage = null, isSceneStableLock = false) }
+
+    fun toggleColorTray() = _uiState.update {
+        it.copy(
+            isColorTrayExpanded = !it.isColorTrayExpanded,
+            isProTrayExpanded = if (!it.isColorTrayExpanded) false else it.isProTrayExpanded
+        )
+    }
+
+    fun selectLut(lut: LutProfile) = _uiState.update { it.copy(colorGrade = it.colorGrade.copy(lut = lut)) }
+    fun setLutIntensity(v: Float) = _uiState.update { it.copy(colorGrade = it.colorGrade.copy(intensity = v)) }
+    fun setColorContrast(v: Float) = _uiState.update { it.copy(colorGrade = it.colorGrade.copy(contrast = v)) }
+    fun setColorSaturation(v: Float) = _uiState.update { it.copy(colorGrade = it.colorGrade.copy(saturation = v)) }
+    fun setColorWarmth(v: Float) = _uiState.update { it.copy(colorGrade = it.colorGrade.copy(warmth = v)) }
+    fun setColorFade(v: Float) = _uiState.update { it.copy(colorGrade = it.colorGrade.copy(fade = v)) }
+    fun resetColorGrade() = _uiState.update { it.copy(colorGrade = ColorGradeState()) }
 
     fun applyAiRecommendedSettings() {
         val settings = _uiState.value.directorCue?.recommendedSettings ?: return
         val status = cameraController.applyAiSettingsSafe(settings)
-        _uiState.update {
-            it.copy(
+
+        val matchedLut = LutProfile.entries.firstOrNull {
+            settings.recommendedLut.isNotBlank() &&
+                (it.label.equals(settings.recommendedLut, ignoreCase = true) ||
+                    settings.recommendedLut.contains(it.label, ignoreCase = true))
+        }
+
+        _uiState.update { state ->
+            state.copy(
                 isManualExposure = false,
-                settingsAppliedBanner = status,
+                colorGrade = if (matchedLut != null && state.coachMode == CoachFocusMode.COLOR) {
+                    state.colorGrade.copy(lut = matchedLut)
+                } else state.colorGrade,
+                settingsAppliedBanner = if (matchedLut != null && state.coachMode == CoachFocusMode.COLOR) {
+                    "$status • LUT ${matchedLut.label}"
+                } else status,
                 canUndoAiSettings = true
             )
         }
@@ -300,7 +398,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 isManualExposure = true,
                 manualShutterDenom = denom,
                 manualIso = matchedIso,
-                settingsAppliedBanner = "180° Lock: 1/${denom}s • ISO $matchedIso (Exposure Matched)"
+                settingsAppliedBanner = "180° Lock: 1/${denom}s • ISO $matchedIso"
             )
         }
         pushManualControls()
@@ -347,6 +445,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(targetFps = fps, manualShutterDenom = newShutter) }
     }
 
+    fun setCodecProfile(codec: VideoCodecProfile) {
+        if (_uiState.value.isRecording) return
+        _uiState.update { it.copy(codecProfile = codec) }
+    }
+
+    fun setBitrateOption(bitrate: VideoBitrateOption) {
+        if (_uiState.value.isRecording) return
+        _uiState.update { it.copy(bitrateOption = bitrate) }
+    }
+
     fun setShutterUnit(unit: ShutterUnit) = _uiState.update { it.copy(shutterUnit = unit) }
     fun setShutterAngle(angle: Float) {
         val denom = ((_uiState.value.targetFps * 360f) / angle.coerceIn(11f, 360f)).roundToInt().coerceIn(24, 4000)
@@ -373,7 +481,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleRecordAudio() = _uiState.update { it.copy(recordAudioEnabled = !it.recordAudioEnabled) }
     fun toggleVolumeTriggersRecord() = _uiState.update { it.copy(volumeTriggersRecord = !it.volumeTriggersRecord) }
 
-    // Guides & Overlays
     fun toggleGrid() = _uiState.update { it.copy(showGrid = !it.showGrid) }
     fun toggleCrosshair() = _uiState.update { it.copy(showCenterCrosshair = !it.showCenterCrosshair) }
     fun toggleSafeArea() = _uiState.update { it.copy(showSafeArea = !it.showSafeArea) }
@@ -395,8 +502,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleScreenDim() = _uiState.update { it.copy(isScreenDimmed = !it.isScreenDimmed) }
     fun dismissScreenDim() = _uiState.update { it.copy(isScreenDimmed = false) }
 
-    // AI Coach
-    fun toggleAutoCoach() = _uiState.update { it.copy(isAutoCoachEnabled = !it.isAutoCoachEnabled) }
+    fun toggleAutoCoach() {
+        val next = !_uiState.value.isAutoCoachEnabled
+        lastAnalyzedSignature = null
+        _uiState.update { it.copy(isAutoCoachEnabled = next, isSceneStableLock = false) }
+        if (next) requestManualScan()
+    }
+
     fun toggleVoiceCoach() {
         _uiState.update { state ->
             val next = !state.isVoiceCoachEnabled
@@ -405,8 +517,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Pro Manual Controls & Rack Focus
-    fun toggleProTray() = _uiState.update { it.copy(isProTrayExpanded = !it.isProTrayExpanded) }
+    fun toggleProTray() = _uiState.update {
+        it.copy(
+            isProTrayExpanded = !it.isProTrayExpanded,
+            isColorTrayExpanded = if (!it.isProTrayExpanded) false else it.isColorTrayExpanded
+        )
+    }
 
     fun updateManualEv(ev: Float) {
         _uiState.update { it.copy(manualEv = ev, isManualExposure = false) }
@@ -470,7 +586,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             val steps = (duration / 25L).toInt().coerceAtLeast(10)
             for (i in 1..steps) {
                 val t = i.toFloat() / steps
-                // Smooth cubic ease-in-out
                 val eased = if (t < 0.5f) 4 * t * t * t else 1 - (-2 * t + 2) * (-2 * t + 2) * (-2 * t + 2) / 2
                 val v = start + (target - start) * eased
                 _uiState.update { it.copy(manualFocusNormalized = v) }
@@ -520,12 +635,15 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         if (s.mode == CameraMode.PHOTO) {
             cameraController.takePhoto(
                 slate = s.slate,
+                colorGrade = s.colorGrade,
                 onSaved = { uri ->
                     _uiState.update {
                         it.copy(
                             latestMediaUri = uri,
                             slate = it.slate.copy(take = it.slate.take + 1),
-                            settingsAppliedBanner = "Saved Photo (${s.slate.filePrefix()})"
+                            settingsAppliedBanner = if (s.colorGrade.isActive) {
+                                "Saved Photo (${s.colorGrade.lut.label})"
+                            } else "Saved Photo (${s.slate.filePrefix()})"
                         )
                     }
                     refreshMediaClips()
@@ -537,7 +655,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 onError = { msg -> _uiState.update { it.copy(errorMessage = msg) } }
             )
         } else {
-            // Stop TTS & standby AudioRecord BEFORE VideoCapture claims the microphone!
             if (!s.isRecording) {
                 voiceCoach.stop()
                 audioMonitor.stop()
@@ -557,9 +674,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }
                 },
-                onAudioDb = { db ->
-                    _uiState.update { it.copy(audioLevelDb = db) }
-                },
+                onAudioDb = { db -> _uiState.update { it.copy(audioLevelDb = db) } },
                 onFinalized = { uri ->
                     recordTimerJob?.cancel()
                     _uiState.update {
@@ -623,7 +738,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun readBatteryPercent(): Int {
-        val intent = getApplication<Application>().registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val intent = getApplication<Application>().registerReceiver(null, IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
         val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
         return if (level >= 0 && scale > 0) ((level * 100) / scale) else 100

@@ -14,6 +14,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,12 +26,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -39,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -51,9 +57,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aura.director.data.AspectGuide
+import com.aura.director.data.CoachFocusMode
 import com.aura.director.data.DirectorCue
 import com.aura.director.data.HistogramData
 import com.aura.director.sensor.HorizonState
@@ -81,7 +89,6 @@ fun AspectRatioFrameGuideOverlay(guide: AspectGuide, opacity: Float) {
         val border = Color.White.copy(alpha = 0.55f)
 
         if (targetRatio > screenRatio) {
-            // Letterbox (top & bottom bars, e.g., 2.39:1 / 16:9 on portrait screen)
             val boxH = w / targetRatio
             val barH = ((h - boxH) / 2f).coerceAtLeast(0f)
             drawRect(matte, Offset.Zero, Size(w, barH))
@@ -89,7 +96,6 @@ fun AspectRatioFrameGuideOverlay(guide: AspectGuide, opacity: Float) {
             drawLine(border, Offset(0f, barH), Offset(w, barH), 1.dp.toPx())
             drawLine(border, Offset(0f, h - barH), Offset(w, h - barH), 1.dp.toPx())
         } else {
-            // Pillarbox (left & right bars)
             val boxW = h * targetRatio
             val barW = ((w - boxW) / 2f).coerceAtLeast(0f)
             drawRect(matte, Offset.Zero, Size(barW, h))
@@ -194,8 +200,8 @@ fun LiveHistogramWidget(
     onToggleExpand: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val width = if (expanded) 180.dp else 94.dp
-    val height = if (expanded) 72.dp else 40.dp
+    val width = if (expanded) 172.dp else 90.dp
+    val height = if (expanded) 68.dp else 36.dp
     Surface(
         color = AuraTokens.DeepGlass,
         shape = RoundedCornerShape(10.dp),
@@ -235,50 +241,34 @@ fun LiveHistogramWidget(
                         .background(AuraTokens.RecordCrimson, CircleShape)
                 )
             }
-            if (expanded) {
-                Text(
-                    text = "RGB HIST",
-                    color = AuraTokens.MutedInk,
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.TopStart)
-                )
-            }
         }
     }
 }
 
 @Composable
-fun LiveAudioVuMeter(
-    levelDb: Float,
-    modifier: Modifier = Modifier
-) {
+fun LiveAudioVuMeter(levelDb: Float, modifier: Modifier = Modifier) {
     val norm = ((levelDb + 48f) / 48f).coerceIn(0f, 1f)
     Surface(
         color = AuraTokens.DeepGlass,
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, AuraTokens.GlassBorder),
-        modifier = modifier.width(94.dp).height(40.dp)
+        modifier = modifier.width(90.dp).height(36.dp)
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 4.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 3.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("AUDIO", color = AuraTokens.MutedInk, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("AUDIO", color = AuraTokens.MutedInk, fontSize = 7.5.sp, fontWeight = FontWeight.Bold)
                 Text(
                     text = "${levelDb.toInt()} dB",
                     color = if (levelDb > -6f) AuraTokens.RecordCrimson else AuraTokens.CrispOffWhite,
-                    fontSize = 8.sp,
+                    fontSize = 7.5.sp,
                     fontFamily = FontFamily.Monospace
                 )
             }
-            // Stereo-style dual segmented bars
             repeat(2) {
-                Canvas(modifier = Modifier.fillMaxWidth().height(5.dp)) {
+                Canvas(modifier = Modifier.fillMaxWidth().height(4.dp)) {
                     val segs = 14
                     val gap = 2.dp.toPx()
                     val segW = (size.width - gap * (segs - 1)) / segs
@@ -335,27 +325,36 @@ private fun LegendDot(color: Color, label: String) {
 @Composable
 fun LiveDirectorHudCard(
     cue: DirectorCue?,
+    coachMode: CoachFocusMode,
+    isAutoCoach: Boolean,
+    isSceneStableLock: Boolean,
     isAnalyzing: Boolean,
+    isCollapsed: Boolean,
     errorMessage: String?,
-    engineLabel: String,
+    onSelectCoachMode: (CoachFocusMode) -> Unit,
+    onToggleCollapse: () -> Unit,
+    onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
-        visible = cue != null || isAnalyzing || errorMessage != null,
+        visible = cue != null || isAnalyzing || errorMessage != null || isAutoCoach,
         enter = fadeIn() + slideInVertically { -it / 3 },
         exit = fadeOut() + slideOutVertically { -it / 3 },
         modifier = modifier
     ) {
         Surface(
             color = AuraTokens.GlassSurface,
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, AuraTokens.GlassBorder),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(
+                1.dp,
+                if (isSceneStableLock) AuraTokens.LevelEmerald.copy(alpha = 0.55f) else AuraTokens.GlassBorder
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .animateContentSize(animationSpec = AuraTokens.expressiveSpring())
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
@@ -363,60 +362,113 @@ fun LiveDirectorHudCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f).clickable(onClick = onToggleCollapse)
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            tint = AuraTokens.CyanAccent,
-                            modifier = Modifier.size(14.dp)
+                            tint = if (isSceneStableLock) AuraTokens.LevelEmerald else AuraTokens.CyanAccent,
+                            modifier = Modifier.size(13.dp)
                         )
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            text = "AURA DIRECTOR",
-                            color = AuraTokens.CyanAccent,
+                            text = if (isSceneStableLock) "LOCKED • ${coachMode.label}" else coachMode.badge,
+                            color = if (isSceneStableLock) AuraTokens.LevelEmerald else AuraTokens.CyanAccent,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.1.sp
+                            letterSpacing = 0.8.sp
                         )
+                        if (isCollapsed && cue != null) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = cue.angleAction,
+                                color = AuraTokens.CrispOffWhite,
+                                fontSize = 10.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    if (isAnalyzing) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            color = AuraTokens.CyanAccent,
-                            modifier = Modifier.size(13.dp)
+
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (isAnalyzing) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = AuraTokens.CyanAccent,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                        Icon(
+                            imageVector = if (isCollapsed) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = "Collapse Director",
+                            tint = AuraTokens.MutedInk,
+                            modifier = Modifier.size(18.dp).clickable(onClick = onToggleCollapse)
                         )
-                    } else {
-                        Text(text = engineLabel, color = AuraTokens.MutedInk, fontSize = 9.5.sp)
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Dismiss",
+                            tint = AuraTokens.MutedInk,
+                            modifier = Modifier.size(16.dp).clickable(onClick = onDismiss)
+                        )
                     }
                 }
 
-                if (errorMessage != null) {
-                    Text(
-                        text = errorMessage,
-                        color = AuraTokens.AmberHighlight,
-                        fontSize = 11.5.sp,
-                        lineHeight = 15.sp
-                    )
-                }
-
-                AnimatedContent(
-                    targetState = cue,
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
-                    label = "director_cue_transition"
-                ) { activeCue ->
-                    if (activeCue != null) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            HudCueRow(Icons.Rounded.Explore, AuraTokens.CyanAccent, activeCue.angleAction)
-                            HudCueRow(Icons.Rounded.CropFree, AuraTokens.CrispOffWhite, activeCue.compositionNote)
-                            HudCueRow(Icons.Rounded.WbSunny, AuraTokens.AmberHighlight, activeCue.lightingNote)
-                            if (activeCue.recommendedSettings.videoMotion.isNotBlank()) {
+                if (!isCollapsed) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        CoachFocusMode.entries.forEach { m ->
+                            val active = m == coachMode
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (active) AuraTokens.CyanAccent else Color.White.copy(alpha = 0.08f))
+                                    .clickable { onSelectCoachMode(m) }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
                                 Text(
-                                    text = "MOTION • ${activeCue.recommendedSettings.videoMotion}",
-                                    color = AuraTokens.LevelEmerald,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    text = m.label,
+                                    color = if (active) AuraTokens.Obsidian else AuraTokens.CrispOffWhite,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
+                        }
+                    }
+
+                    if (errorMessage != null) {
+                        Text(errorMessage, color = AuraTokens.AmberHighlight, fontSize = 11.sp, lineHeight = 14.sp)
+                    }
+
+                    AnimatedContent(
+                        targetState = cue,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "director_cue_transition"
+                    ) { activeCue ->
+                        if (activeCue != null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                HudCueRow(Icons.Rounded.Explore, AuraTokens.CyanAccent, activeCue.angleAction)
+                                HudCueRow(Icons.Rounded.CropFree, AuraTokens.CrispOffWhite, activeCue.compositionNote)
+                                HudCueRow(Icons.Rounded.WbSunny, AuraTokens.AmberHighlight, activeCue.lightingNote)
+                                val extra = buildList {
+                                    if (activeCue.recommendedSettings.videoMotion.isNotBlank()) {
+                                        add("MOTION • ${activeCue.recommendedSettings.videoMotion}")
+                                    }
+                                    if (activeCue.recommendedSettings.recommendedLut.isNotBlank()) {
+                                        add("LUT • ${activeCue.recommendedSettings.recommendedLut}")
+                                    }
+                                }.joinToString("  |  ")
+                                if (extra.isNotBlank()) {
+                                    Text(extra, color = AuraTokens.LevelEmerald, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        } else if (isAnalyzing) {
+                            Text("Analyzing frame in ${coachMode.badge} mode...", color = AuraTokens.MutedInk, fontSize = 11.sp)
                         }
                     }
                 }
@@ -429,8 +481,8 @@ fun LiveDirectorHudCard(
 private fun HudCueRow(icon: ImageVector, tint: Color, text: String) {
     if (text.isBlank()) return
     Row(verticalAlignment = Alignment.Top) {
-        Icon(icon, null, tint = tint, modifier = Modifier.padding(top = 2.dp).size(13.dp))
+        Icon(icon, null, tint = tint, modifier = Modifier.padding(top = 2.dp).size(12.dp))
         Spacer(Modifier.width(6.dp))
-        Text(text, color = AuraTokens.CrispOffWhite, fontSize = 11.5.sp, lineHeight = 15.sp)
+        Text(text, color = AuraTokens.CrispOffWhite, fontSize = 11.sp, lineHeight = 14.5.sp)
     }
 }

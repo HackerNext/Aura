@@ -3,6 +3,12 @@ package com.aura.director.camera
 import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
@@ -14,6 +20,7 @@ import android.os.Build
 import android.provider.MediaStore
 import android.util.Range
 import android.util.Size
+import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
@@ -22,6 +29,7 @@ import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.DynamicRange
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
@@ -46,11 +54,14 @@ import androidx.lifecycle.LifecycleOwner
 import com.aura.director.data.AntibandingMode
 import com.aura.director.data.CameraMode
 import com.aura.director.data.CinemaSlate
+import com.aura.director.data.ColorGradeState
 import com.aura.director.data.FlashOption
 import com.aura.director.data.LiveExposureTelemetry
 import com.aura.director.data.MediaClipItem
 import com.aura.director.data.RecommendedSettings
 import com.aura.director.data.StabilizationMode
+import com.aura.director.data.VideoBitrateOption
+import com.aura.director.data.VideoCodecProfile
 import com.aura.director.data.VideoResolution
 import com.aura.director.data.WbPreset
 import java.text.SimpleDateFormat
@@ -64,6 +75,7 @@ import kotlin.math.roundToInt
 
 class CameraController(private val context: Context) {
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: Camera? = null
     private var imageCapture: ImageCapture? = null
@@ -83,9 +95,12 @@ class CameraController(private val context: Context) {
         previewView: PreviewView,
         mode: CameraMode,
         isFrontCamera: Boolean,
+        isLandscape: Boolean,
         flashOption: FlashOption,
         resolution: VideoResolution,
         targetFps: Int,
+        codecProfile: VideoCodecProfile,
+        bitrateOption: VideoBitrateOption,
         stabilization: StabilizationMode,
         antibanding: AntibandingMode,
         onZoomRangeReady: (minZoom: Float, maxZoom: Float, currentZoom: Float) -> Unit,
@@ -97,7 +112,7 @@ class CameraController(private val context: Context) {
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             val provider = runCatching { future.get() }.getOrElse {
-                onBindWarning("Camera provider init failed: ${it.message}")
+                onBindWarning("Camera init failed: ${it.message}")
                 return@addListener
             }
             cameraProvider = provider
@@ -109,8 +124,9 @@ class CameraController(private val context: Context) {
                 CameraSelector.DEFAULT_BACK_CAMERA
             }
 
-            // Capture real-time Camera2 exposure telemetry (live ISO + live Shutter)
-            val previewBuilder = Preview.Builder()
+            val targetRotation = if (isLandscape) Surface.ROTATION_90 else Surface.ROTATION_0
+
+            val previewBuilder = Preview.Builder().setTargetRotation(targetRotation)
             Camera2Interop.Extender(previewBuilder).setSessionCaptureCallback(
                 object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(
@@ -135,6 +151,7 @@ class CameraController(private val context: Context) {
             }
 
             val analysis = ImageAnalysis.Builder()
+                .setTargetRotation(targetRotation)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setResolutionSelector(
                     ResolutionSelector.Builder()
@@ -150,6 +167,7 @@ class CameraController(private val context: Context) {
 
             val boundCamera: Camera? = if (mode == CameraMode.PHOTO) {
                 val capture = ImageCapture.Builder()
+                    .setTargetRotation(targetRotation)
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                     .setFlashMode(flashOption.toCameraX())
                     .build()
@@ -158,7 +176,6 @@ class CameraController(private val context: Context) {
                 runCatching {
                     provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis, capture)
                 }.getOrElse {
-                    onBindWarning("Fallback photo bind: ${it.message}")
                     provider.unbindAll()
                     runCatching { provider.bindToLifecycle(lifecycleOwner, selector, preview, capture) }.getOrNull()
                 }
@@ -172,19 +189,27 @@ class CameraController(private val context: Context) {
                     desiredQuality,
                     FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
                 )
-                val recorder = Recorder.Builder()
+                val recorderBuilder = Recorder.Builder()
                     .setQualitySelector(qualitySelector)
-                    .build()
+                if (bitrateOption.bps > 0) {
+                    recorderBuilder.setTargetVideoEncodingBitRate(bitrateOption.bps)
+                }
+                val recorder = recorderBuilder.build()
 
                 val vBuilder = VideoCapture.Builder(recorder)
+                    .setTargetRotation(targetRotation)
                     .setVideoStabilizationEnabled(stabilization == StabilizationMode.STANDARD)
+                if (codecProfile == VideoCodecProfile.H265_HLG10) {
+                    runCatching { vBuilder.setDynamicRange(DynamicRange.HLG_10_BIT) }
+                } else {
+                    runCatching { vBuilder.setDynamicRange(DynamicRange.SDR) }
+                }
                 runCatching { vBuilder.setTargetFrameRate(Range(targetFps, targetFps)) }
 
                 val vCapture = vBuilder.build()
                 videoCapture = vCapture
                 imageCapture = null
 
-                // Try 3-surface bind (Preview + Analysis + VideoCapture); gracefully fallback if device Camera2 limits surfaces
                 val primaryBind = runCatching {
                     provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis, vCapture)
                 }
@@ -193,17 +218,24 @@ class CameraController(private val context: Context) {
                     primaryBind.getOrNull()
                 } else {
                     provider.unbindAll()
-                    val fallbackRecorder = Recorder.Builder()
+                    val fallbackRecBuilder = Recorder.Builder()
                         .setQualitySelector(
                             QualitySelector.from(Quality.FHD, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD))
                         )
+                    if (bitrateOption.bps > 0) {
+                        fallbackRecBuilder.setTargetVideoEncodingBitRate(bitrateOption.bps)
+                    }
+                    val fallbackVideo = VideoCapture.Builder(fallbackRecBuilder.build())
+                        .setTargetRotation(targetRotation)
                         .build()
-                    val fallbackVideo = VideoCapture.withOutput(fallbackRecorder)
                     videoCapture = fallbackVideo
-                    onBindWarning("High-res 3-stream limit reached — switched to stable video pipeline")
+                    onBindWarning("Switched to SDR 1080p stream for device compatibility")
                     runCatching {
-                        provider.bindToLifecycle(lifecycleOwner, selector, preview, fallbackVideo)
-                    }.getOrNull()
+                        provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis, fallbackVideo)
+                    }.getOrElse {
+                        provider.unbindAll()
+                        runCatching { provider.bindToLifecycle(lifecycleOwner, selector, preview, fallbackVideo) }.getOrNull()
+                    }
                 }
             }
 
@@ -304,39 +336,100 @@ class CameraController(private val context: Context) {
             .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, locked)
             .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, locked)
             .build()
-        Camera2CameraControl.from(cam.cameraControl).setCaptureRequestOptions(options)
+        Camera2CameraControl.from(cam.cameraControl).addCaptureRequestOptions(options)
     }
 
-    fun takePhoto(slate: CinemaSlate, onSaved: (Uri) -> Unit, onError: (String) -> Unit) {
+    fun takePhoto(
+        slate: CinemaSlate,
+        colorGrade: ColorGradeState,
+        onSaved: (Uri) -> Unit,
+        onError: (String) -> Unit
+    ) {
         val capture = imageCapture ?: run {
             onError("Camera still initializing — try again")
             return
         }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(System.currentTimeMillis())
         val name = "${slate.filePrefix()}_$stamp"
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Images.Media.RELATIVE_PATH, "DCIM/AURA")
+
+        if (!colorGrade.isActive) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "DCIM/AURA")
+                }
             }
+            val outputOptions = ImageCapture.OutputFileOptions.Builder(
+                context.contentResolver,
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                values
+            ).build()
+
+            capture.takePicture(
+                outputOptions,
+                ContextCompat.getMainExecutor(context),
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                        output.savedUri?.let(onSaved)
+                    }
+                    override fun onError(exc: ImageCaptureException) {
+                        onError(exc.message ?: "Photo capture failed")
+                    }
+                }
+            )
+            return
         }
-        val outputOptions = ImageCapture.OutputFileOptions.Builder(
-            context.contentResolver,
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            values
-        ).build()
 
         capture.takePicture(
-            outputOptions,
-            ContextCompat.getMainExecutor(context),
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    output.savedUri?.let(onSaved)
+            ioExecutor,
+            object : ImageCapture.OnImageCapturedCallback() {
+                override fun onCaptureSuccess(image: ImageProxy) {
+                    val rotation = image.imageInfo.rotationDegrees
+                    val savedUri = runCatching {
+                        val buffer = image.planes[0].buffer
+                        val bytes = ByteArray(buffer.remaining())
+                        buffer.get(bytes)
+                        image.close()
+
+                        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        val rotated = if (rotation != 0) {
+                            val m = Matrix().apply { postRotate(rotation.toFloat()) }
+                            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, m, true)
+                                .also { decoded.recycle() }
+                        } else decoded
+
+                        val graded = Bitmap.createBitmap(rotated.width, rotated.height, Bitmap.Config.ARGB_8888)
+                        val paint = Paint().apply {
+                            colorFilter = ColorMatrixColorFilter(LutColorEngine.buildColorMatrix(colorGrade))
+                        }
+                        Canvas(graded).drawBitmap(rotated, 0f, 0f, paint)
+                        rotated.recycle()
+
+                        val values = ContentValues().apply {
+                            put(MediaStore.MediaColumns.DISPLAY_NAME, "${name}_${colorGrade.lut.brandTag}")
+                            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                put(MediaStore.Images.Media.RELATIVE_PATH, "DCIM/AURA")
+                            }
+                        }
+                        val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                            ?: error("MediaStore insert failed")
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            graded.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                        }
+                        graded.recycle()
+                        uri
+                    }
+                    ContextCompat.getMainExecutor(context).execute {
+                        savedUri.onSuccess(onSaved).onFailure { onError(it.message ?: "LUT save failed") }
+                    }
                 }
 
                 override fun onError(exc: ImageCaptureException) {
-                    onError(exc.message ?: "Photo capture failed")
+                    ContextCompat.getMainExecutor(context).execute {
+                        onError(exc.message ?: "Photo capture failed")
+                    }
                 }
             }
         )
@@ -429,24 +522,16 @@ class CameraController(private val context: Context) {
         }
     }
 
-    /**
-     * SMART EXPOSURE-SAFE AI APPLY:
-     * Never forces arbitrary blind ISO 100 + 1/60s indoors (which caused pitch-black frames).
-     * Instead, keeps AE balanced with safe clamped EV (-1.0..+1.0) + White Balance, OR
-     * if exposure-matched shutter lock is requested, computes exact equivalent ISO from live sensor telemetry.
-     */
     @OptIn(ExperimentalCamera2Interop::class)
     fun applyAiSettingsSafe(settings: RecommendedSettings): String {
         val cam = camera ?: return "Camera not ready"
         val appliedParts = mutableListOf<String>()
 
-        // 1. Keep Auto-Exposure ON so exposure never crashes to pitch black!
         val optionsBuilder = CaptureRequestOptions.Builder()
             .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
 
-        // 2. Apply subtle clamped EV compensation (-1.0 to +1.0 stops)
         val rawEv = settings.ev.replace("+", "").toFloatOrNull() ?: 0f
-        val safeEv = rawEv.coerceIn(-1.0f, 1.0f)
+        val safeEv = rawEv.coerceIn(-0.8f, 0.8f)
         val exposureState = cam.cameraInfo.exposureState
         if (exposureState.isExposureCompensationSupported) {
             val step = exposureState.exposureCompensationStep.toFloat().takeIf { it > 0f } ?: 0.33f
@@ -456,7 +541,6 @@ class CameraController(private val context: Context) {
             appliedParts += "EV ${String.format(Locale.US, "%+.1f", safeEv)}"
         }
 
-        // 3. Apply White Balance cleanly
         val awbMode = when (settings.wb.uppercase(Locale.US)) {
             "DAYLIGHT" -> CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT
             "CLOUDY" -> CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT
@@ -468,20 +552,11 @@ class CameraController(private val context: Context) {
         optionsBuilder.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, awbMode)
         optionsBuilder.setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_MODE, CaptureRequest.COLOR_CORRECTION_MODE_FAST)
         appliedParts += "WB ${settings.wb.uppercase(Locale.US)}"
-        appliedParts += "AE Balanced"
 
-        Camera2CameraControl.from(cam.cameraControl)
-            .addCaptureRequestOptions(optionsBuilder.build())
-
+        Camera2CameraControl.from(cam.cameraControl).addCaptureRequestOptions(optionsBuilder.build())
         return "Applied: ${appliedParts.joinToString(" • ")}"
     }
 
-    /**
-     * Exposure-matched 180-degree Cinema Shutter Lock:
-     * Locks shutter speed to 1 / (fps * 360 / angle) AND automatically computes the exact ISO
-     * needed from live sensor telemetry so brightness stays perfectly matched!
-     */
-    @OptIn(ExperimentalCamera2Interop::class)
     fun computeMatchedIsoForShutter(targetShutterDenom: Int, evOffset: Float): Int {
         val t = latestTelemetry
         val targetNs = 1_000_000_000.0 / targetShutterDenom.coerceIn(15, 4000)
@@ -522,7 +597,6 @@ class CameraController(private val context: Context) {
             }
         }
 
-        // White Balance: Presets or Manual Kelvin + Tint via RggbChannelVector
         if (wbPreset == WbPreset.CUSTOM) {
             optionsBuilder.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_OFF)
             optionsBuilder.setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_MODE, CaptureRequest.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX)
@@ -540,7 +614,6 @@ class CameraController(private val context: Context) {
             optionsBuilder.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, awb)
         }
 
-        // Focus (Auto or Diopter Manual Focus)
         if (focusNormalized > 0.01f) {
             val targetDiopters = focusNormalized.coerceIn(0f, 1f) * t.minFocusDiopter
             optionsBuilder.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
@@ -552,8 +625,7 @@ class CameraController(private val context: Context) {
             )
         }
 
-        Camera2CameraControl.from(cam.cameraControl)
-            .addCaptureRequestOptions(optionsBuilder.build())
+        Camera2CameraControl.from(cam.cameraControl).addCaptureRequestOptions(optionsBuilder.build())
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
@@ -585,7 +657,6 @@ class CameraController(private val context: Context) {
             else -> (138.5177312231 * ln(temp - 10.0) - 305.0447927307).coerceIn(10.0, 255.0)
         }
         val tintScale = (1.0f - (tint.coerceIn(-50, 50) / 150f)).coerceIn(0.65f, 1.35f)
-        // Camera2 gains invert illuminant color to neutralize it
         val rGain = (255.0 / red).toFloat().coerceIn(0.8f, 3.2f)
         val gGain = ((255.0 / green).toFloat() * tintScale).coerceIn(0.8f, 2.5f)
         val bGain = (255.0 / blue).toFloat().coerceIn(0.8f, 3.5f)
@@ -639,6 +710,7 @@ class CameraController(private val context: Context) {
     fun release() {
         runCatching { activeRecording?.stop() }
         analysisExecutor.shutdown()
+        ioExecutor.shutdown()
     }
 
     private fun FlashOption.toCameraX(): Int = when (this) {

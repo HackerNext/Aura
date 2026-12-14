@@ -12,8 +12,8 @@ import androidx.compose.ui.unit.dp
 
 object AuraTokens {
     val Obsidian = Color(0xFF090B0E)
-    val GlassSurface = Color(0xC411151C)
-    val DeepGlass = Color(0xD90C1016)
+    val GlassSurface = Color(0xBD11151C)
+    val DeepGlass = Color(0xD40C1016)
     val GlassBorder = Color(0x36E6EEF8)
     val CrispOffWhite = Color(0xFFF2F5F9)
     val MutedInk = Color(0xFFA7B1C2)
